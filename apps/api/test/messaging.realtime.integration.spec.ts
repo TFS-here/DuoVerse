@@ -260,12 +260,20 @@ function emitWithAck<T>(socket: Socket, event: string, payload?: unknown): Promi
   });
 }
 
+let testIpCounter = 1;
+
+function nextTestIp(): string {
+  const host = testIpCounter;
+  testIpCounter += 1;
+  return `198.51.100.${host}`;
+}
+
 async function registerVerifiedUser(
   pod: Awaited<ReturnType<typeof createMessagingPod>>,
   email: string,
   birthDate = "1998-05-01",
 ) {
-  const meta = { requestId: `req-${randomUUID()}`, ipAddress: "127.0.0.1", userAgent: "m133-test" };
+  const meta = { requestId: `req-${randomUUID()}`, ipAddress: nextTestIp(), userAgent: "m133-test" };
   const idx = pod.emails.verifyTokens.length;
   const reg = await pod.authService.register(
     { email, password: "StrongPassword123!", birthDate, acceptedTerms: true },
@@ -383,7 +391,7 @@ test(
       const bobTok2 = (
         await podA.authService.login(
           { email: eB, password: "StrongPassword123!" },
-          { requestId: "r2", ipAddress: "127.0.0.1", userAgent: "m133-dev2" },
+          { requestId: "r2", ipAddress: nextTestIp(), userAgent: "m133-dev2" },
         )
       ).sessionToken;
       const sBob2 = await connectSocket(podA.port, bobTok2);
