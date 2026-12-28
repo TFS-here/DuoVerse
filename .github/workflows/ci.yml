@@ -146,7 +146,9 @@ jobs:
           pnpm --filter @duoverse/api exec node --test \
             dist-test/test/social.postgres.integration.spec.js \
             dist-test/test/realtime.infra.integration.spec.js \
-            dist-test/test/messaging.postgres.integration.spec.js
+            dist-test/test/gate0.realtime.integration.spec.js \
+            dist-test/test/messaging.postgres.integration.spec.js \
+            dist-test/test/messaging.realtime.integration.spec.js
 
       - name: Stop CI Redis container
         if: always()
