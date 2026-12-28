@@ -54,12 +54,20 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    if (this.client.status !== "end") {
-      try {
-        await this.client.quit();
-      } catch {
-        this.client.disconnect();
-      }
+    if (this.client.status === "end") return;
+    if (this.client.status !== "ready") {
+      this.client.disconnect();
+      return;
+    }
+    try {
+      await Promise.race([
+        this.client.quit(),
+        new Promise<void>((resolve) => setTimeout(resolve, 1_500)),
+      ]);
+    } catch {
+      // Fall through to force disconnect if graceful quit fails.
+    } finally {
+      this.client.disconnect();
     }
   }
 }

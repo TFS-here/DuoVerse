@@ -195,8 +195,8 @@ async function createMessagingPod(redisUrl: string) {
     messageRelay,
     gateway: app.get(RealtimeGateway),
     close: async () => {
-      await adapter.disconnect();
       await app.close();
+      await adapter.disconnect();
     },
   };
 }

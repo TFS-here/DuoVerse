@@ -176,10 +176,26 @@ async function createPod(redisUrl: string) {
     revocationPublisher: app.get(RedisSessionRevocationPublisher),
     redisService: app.get(RedisService),
     close: async () => {
-      await adapter.disconnect();
       await app.close();
+      await adapter.disconnect();
     },
   };
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for: ${label}`)), timeoutMs);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 async function waitFor(fn: () => boolean | Promise<boolean>, timeoutMs: number, label: string): Promise<void> {
@@ -353,11 +369,19 @@ test(
       // 1. Logout on Pod A disconnects active socket on Pod B (cross-pod Pub/Sub + Redis adapter!)
       const sLogout = await connectSocket(podB.port, reg.sessionToken);
       sockets.push(sLogout);
-      const logoutRevoked = new Promise<{ reason: string }>((resolve) =>
-        sLogout.once("system:session_revoked", (p) => resolve(p)),
+      const logoutRevoked = withTimeout(
+        new Promise<{ reason: string }>((resolve) =>
+          sLogout.once("system:session_revoked", (p) => resolve(p)),
+        ),
+        5_000,
+        "logout system:session_revoked",
       );
-      const logoutDisconnected = new Promise<string>((resolve) =>
-        sLogout.once("disconnect", (reason) => resolve(reason)),
+      const logoutDisconnected = withTimeout(
+        new Promise<string>((resolve) =>
+          sLogout.once("disconnect", (reason) => resolve(reason)),
+        ),
+        5_000,
+        "logout disconnect",
       );
       const authCtx1 = (await podA.authRepo.findActiveSessionByTokenHash(sha256Hex(reg.sessionToken), new Date()))!;
       await podA.authService.logout(authCtx1, meta);
@@ -374,8 +398,16 @@ test(
       const sDev1 = await connectSocket(podA.port, dev1.sessionToken);
       const sDev2 = await connectSocket(podB.port, dev2.sessionToken);
       sockets.push(sDev1, sDev2);
-      const disc1 = new Promise<void>((resolve) => sDev1.once("disconnect", () => resolve()));
-      const disc2 = new Promise<void>((resolve) => sDev2.once("disconnect", () => resolve()));
+      const disc1 = withTimeout(
+        new Promise<void>((resolve) => sDev1.once("disconnect", () => resolve())),
+        5_000,
+        "logoutAll dev1 disconnect",
+      );
+      const disc2 = withTimeout(
+        new Promise<void>((resolve) => sDev2.once("disconnect", () => resolve())),
+        5_000,
+        "logoutAll dev2 disconnect",
+      );
       const ctxDev1 = (await podA.authRepo.findActiveSessionByTokenHash(sha256Hex(dev1.sessionToken), new Date()))!;
       const logoutAllRes = await podA.authService.logoutAll(ctxDev1, meta);
       assert.equal(logoutAllRes.revokedCount, 2);
@@ -389,10 +421,26 @@ test(
       const sPr1 = await connectSocket(podA.port, pr1.sessionToken);
       const sPr2 = await connectSocket(podB.port, pr2.sessionToken);
       sockets.push(sPr1, sPr2);
-      const prEv1 = new Promise<{ reason: string }>((resolve) => sPr1.once("system:session_revoked", resolve));
-      const prEv2 = new Promise<{ reason: string }>((resolve) => sPr2.once("system:session_revoked", resolve));
-      const prDisc1 = new Promise<void>((resolve) => sPr1.once("disconnect", () => resolve()));
-      const prDisc2 = new Promise<void>((resolve) => sPr2.once("disconnect", () => resolve()));
+      const prEv1 = withTimeout(
+        new Promise<{ reason: string }>((resolve) => sPr1.once("system:session_revoked", resolve)),
+        5_000,
+        "passwordReset ev1",
+      );
+      const prEv2 = withTimeout(
+        new Promise<{ reason: string }>((resolve) => sPr2.once("system:session_revoked", resolve)),
+        5_000,
+        "passwordReset ev2",
+      );
+      const prDisc1 = withTimeout(
+        new Promise<void>((resolve) => sPr1.once("disconnect", () => resolve())),
+        5_000,
+        "passwordReset disc1",
+      );
+      const prDisc2 = withTimeout(
+        new Promise<void>((resolve) => sPr2.once("disconnect", () => resolve())),
+        5_000,
+        "passwordReset disc2",
+      );
       await podA.authService.requestPasswordReset(email, meta);
       await podB.authService.resetPassword(
         { token: podA.emails.resetTokens[0]!, newPassword: "NewStrongPassword456!" },
@@ -412,7 +460,11 @@ test(
         where: { tokenHash: sha256Hex(miss.sessionToken) },
         data: { revokedAt: new Date() },
       });
-      const missDisc = new Promise<void>((resolve) => sMiss.once("disconnect", () => resolve()));
+      const missDisc = withTimeout(
+        new Promise<void>((resolve) => sMiss.once("disconnect", () => resolve())),
+        5_000,
+        "missed pubsub disconnect",
+      );
       const missAck = await emitWithAck(sMiss, "room:create", { gameId: "tic-tac-toe" });
       assert.equal(missAck.ok, false);
       if (!missAck.ok) assert.equal(missAck.error.code, "UNAUTHENTICATED");
@@ -426,8 +478,16 @@ test(
         where: { uid: reg.user.uid },
         data: { suspendedAt: new Date(), suspendedUntil: null },
       });
-      const suspRev = new Promise<{ reason: string }>((resolve) => sSusp.once("system:session_revoked", resolve));
-      const suspDisc = new Promise<void>((resolve) => sSusp.once("disconnect", () => resolve()));
+      const suspRev = withTimeout(
+        new Promise<{ reason: string }>((resolve) => sSusp.once("system:session_revoked", resolve)),
+        5_000,
+        "suspension revoked",
+      );
+      const suspDisc = withTimeout(
+        new Promise<void>((resolve) => sSusp.once("disconnect", () => resolve())),
+        5_000,
+        "suspension disconnect",
+      );
       const suspAck = await emitWithAck(sSusp, "presence:heartbeat");
       assert.equal(suspAck.ok, false);
       if (!suspAck.ok) assert.equal(suspAck.error.code, "ACCOUNT_SUSPENDED");
@@ -522,16 +582,20 @@ test(
       // 2. Connect real Socket.IO client for A (2 devices!) -> reconnect dispatches match:ended automatically.
       const dev1 = regA.sessionToken;
       const dev2 = (await pod.authService.login({ email: emailA, password: "StrongPassword123!" }, meta)).sessionToken;
-      const envPromise = new Promise<MatchEndedDeliveryEnvelopeDTO>((resolve) => {
-        const s = io(`http://127.0.0.1:${pod!.port}${REALTIME_NAMESPACE}`, {
-          transports: ["websocket"],
-          auth: { contractVersion: CONTRACT_VERSION },
-          extraHeaders: { Origin: "http://localhost:3000", Cookie: `dv_session=${dev1}` },
-          reconnection: false,
-        });
-        sockets.push(s);
-        s.once("match:ended", (env: MatchEndedDeliveryEnvelopeDTO) => resolve(env));
-      });
+      const envPromise = withTimeout(
+        new Promise<MatchEndedDeliveryEnvelopeDTO>((resolve) => {
+          const s = io(`http://127.0.0.1:${pod!.port}${REALTIME_NAMESPACE}`, {
+            transports: ["websocket"],
+            auth: { contractVersion: CONTRACT_VERSION },
+            extraHeaders: { Origin: "http://localhost:3000", Cookie: `dv_session=${dev1}` },
+            reconnection: false,
+          });
+          sockets.push(s);
+          s.once("match:ended", (env: MatchEndedDeliveryEnvelopeDTO) => resolve(env));
+        }),
+        6_000,
+        "F-06 reconnect match:ended replay",
+      );
       const envelope = await envPromise;
       assert.equal(envelope.eventId, eventA);
       assert.equal("leaseToken" in envelope, false);
@@ -675,10 +739,18 @@ test(
       assert.equal(recJson.checks.socketioAdapter?.ok, true);
 
       // Publish disconnect event from Pod B over real Redis Pub/Sub -> Pod A receives it after resubscription!
-      const revokedEvt = new Promise<{ reason: string }>((resolve) =>
-        clientOnPodA.once("system:session_revoked", resolve),
+      const revokedEvt = withTimeout(
+        new Promise<{ reason: string }>((resolve) =>
+          clientOnPodA.once("system:session_revoked", resolve),
+        ),
+        5_000,
+        "F-08 post-recovery system:session_revoked",
       );
-      const discEvt = new Promise<void>((resolve) => clientOnPodA.once("disconnect", () => resolve()));
+      const discEvt = withTimeout(
+        new Promise<void>((resolve) => clientOnPodA.once("disconnect", () => resolve())),
+        5_000,
+        "F-08 post-recovery disconnect",
+      );
       await podB.revocationPublisher.publish({ uid: reg.user.uid, reason: "logout" });
       assert.equal((await revokedEvt).reason, "logout");
       await discEvt;

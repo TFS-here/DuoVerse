@@ -59,6 +59,7 @@ jobs:
   integration-tests:
     name: PostgreSQL 16 & Redis 7 Integration Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:16-alpine
@@ -143,12 +144,11 @@ jobs:
       - name: Compile & execute real PostgreSQL and Redis integration suites
         run: |
           pnpm --filter @duoverse/api exec tsc -p tsconfig.test.json
-          pnpm --filter @duoverse/api exec node --test \
-            dist-test/test/social.postgres.integration.spec.js \
-            dist-test/test/realtime.infra.integration.spec.js \
-            dist-test/test/gate0.realtime.integration.spec.js \
-            dist-test/test/messaging.postgres.integration.spec.js \
-            dist-test/test/messaging.realtime.integration.spec.js
+          pnpm --filter @duoverse/api exec node --test --test-concurrency=1 --test-timeout=60000 --test-reporter=spec dist-test/test/social.postgres.integration.spec.js
+          pnpm --filter @duoverse/api exec node --test --test-concurrency=1 --test-timeout=60000 --test-reporter=spec dist-test/test/realtime.infra.integration.spec.js
+          pnpm --filter @duoverse/api exec node --test --test-concurrency=1 --test-timeout=60000 --test-reporter=spec dist-test/test/gate0.realtime.integration.spec.js
+          pnpm --filter @duoverse/api exec node --test --test-concurrency=1 --test-timeout=60000 --test-reporter=spec dist-test/test/messaging.postgres.integration.spec.js
+          pnpm --filter @duoverse/api exec node --test --test-concurrency=1 --test-timeout=60000 --test-reporter=spec dist-test/test/messaging.realtime.integration.spec.js
 
       - name: Stop CI Redis container
         if: always()

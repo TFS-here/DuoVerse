@@ -106,8 +106,13 @@ export class RedisIoAdapter extends IoAdapter {
         return;
       }
       try {
-        await client.quit();
+        await Promise.race([
+          client.quit(),
+          new Promise<void>((resolve) => setTimeout(resolve, 1_500)),
+        ]);
       } catch {
+        // Fall through to force disconnect.
+      } finally {
         client.disconnect();
       }
     };

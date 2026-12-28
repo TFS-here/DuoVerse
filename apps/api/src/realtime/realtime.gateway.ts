@@ -1064,12 +1064,20 @@ export class RealtimeGateway
       clearTimeout(this.controlRetryTimer);
       this.controlRetryTimer = null;
     }
-    if (this.controlSub.status !== "end") {
-      try {
-        await this.controlSub.quit();
-      } catch {
-        this.controlSub.disconnect();
-      }
+    if (this.controlSub.status === "end") return;
+    if (this.controlSub.status !== "ready") {
+      this.controlSub.disconnect();
+      return;
+    }
+    try {
+      await Promise.race([
+        this.controlSub.quit(),
+        new Promise<void>((resolve) => setTimeout(resolve, 1_500)),
+      ]);
+    } catch {
+      // Fall through to force disconnect.
+    } finally {
+      this.controlSub.disconnect();
     }
   }
 }
