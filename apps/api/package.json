@@ -8,7 +8,7 @@
     "build": "nest build",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test dist-test/src/config/env.schema.spec.js dist-test/src/health/health.controller.spec.js dist-test/src/auth/auth.security.spec.js dist-test/src/social/social.security.spec.js dist-test/src/realtime/realtime.security.spec.js dist-test/src/messaging/messaging.unit.spec.js",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/src/config/env.schema.spec.js dist-test/src/health/health.controller.spec.js dist-test/src/auth/auth.security.spec.js dist-test/src/social/social.security.spec.js dist-test/src/realtime/realtime.security.spec.js dist-test/src/messaging/messaging.unit.spec.js dist-test/src/messaging/messaging.api.spec.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },

@@ -4,7 +4,10 @@ import test from "node:test";
 import { PrismaClient } from "@prisma/client";
 import { DEFAULT_AVATAR_CONFIG } from "../src/auth/auth.constants";
 import { PrismaAuthRepository } from "../src/auth/prisma-auth.repository";
+import type { RateLimiter } from "../src/auth/auth.types";
+import { ApiException } from "../src/common/api-exception";
 import type { PrismaService } from "../src/database/prisma.service";
+import { MessagingService } from "../src/messaging/messaging.service";
 import {
   computeNextContiguousDeliveredSeq,
   PrismaMessagingRepository,
@@ -26,6 +29,10 @@ const UIDS = ["DV-M31A-2345", "DV-M31B-2345", "DV-M31C-2345", "DV-M31K-2345"] as
 async function cleanupM131Users(prisma: PrismaClient) {
   await prisma.reportMessageRef.deleteMany({
     where: { conversation: { OR: [{ userLowUid: { in: [...UIDS] } }, { userHighUid: { in: [...UIDS] } }] } },
+  });
+  await prisma.socialAuditEvent.deleteMany({ where: { actorUid: { in: [...UIDS] } } });
+  await prisma.report.deleteMany({
+    where: { OR: [{ reporterUid: { in: [...UIDS] } }, { targetUid: { in: [...UIDS] } }] },
   });
   await prisma.messageDeliveryOutbox.deleteMany({
     where: { conversation: { OR: [{ userLowUid: { in: [...UIDS] } }, { userHighUid: { in: [...UIDS] } }] } },
@@ -630,6 +637,208 @@ test(
       });
       assert.deepEqual(sendWhileBlockedAndSuspended, { ok: false, reason: "blocked" });
       assert.equal(await messaging.listMessagesBySeqCursor(convId, UIDS[0], 10), null);
+    } finally {
+      await cleanupM131Users(prisma);
+      await prisma.$disconnect();
+    }
+  },
+);
+
+test(
+  "M13.2 PG: full REST MessagingService flows, inbox block/hidden filtering before LIMIT, afterSeq catch-up, preferences, chat restrictions, minor readReceipts & report_message_refs",
+  { skip: !shouldRun },
+  async () => {
+    const prisma = new PrismaClient();
+    const social = new PrismaSocialRepository(prisma as unknown as PrismaService);
+    const repo = new PrismaMessagingRepository(prisma as unknown as PrismaService);
+    const allowAll: RateLimiter = { consume: async () => ({ allowed: true, retryAfterSeconds: 0 }) };
+    const service = new MessagingService(repo, allowAll);
+    const now = new Date();
+
+    try {
+      await cleanupM131Users(prisma);
+      await seedAdultsAndFriends(prisma, social, now);
+      // Make A and C friends as well; seed minor K as friend of A (testing minor privacy in messaging DTO).
+      const reqAC = await social.createFriendRequest(UIDS[0], UIDS[2], now);
+      assert.equal(reqAC.ok, true);
+      if (reqAC.ok) await social.acceptFriendRequestAtomic(reqAC.record.id, UIDS[2], now);
+
+      const minorDob = new Date(Date.UTC(now.getUTCFullYear() - 15, now.getUTCMonth(), now.getUTCDate()));
+      await prisma.user.create({
+        data: { uid: UIDS[3], email: "m31k@test.local", birthDate: minorDob, nickname: "MinorFriend" },
+      });
+      await prisma.userPrivacySettings.create({
+        data: {
+          userUid: UIDS[3],
+          findableByNickname: false,
+          friendRequestPolicy: "no_one",
+          showOnlineStatus: false,
+          readReceipts: false,
+        },
+      });
+      const [lowAK, highAK] = orderUidPair(UIDS[0], UIDS[3]);
+      await prisma.friendship.create({ data: { userLowUid: lowAK, userHighUid: highAK } });
+
+      // 1. Open conversations (idempotent)
+      const convAB = await service.openConversation(UIDS[0], UIDS[1]);
+      const convABAgain = await service.openConversation(UIDS[1], UIDS[0]);
+      assert.equal(convAB.id, convABAgain.id);
+      const convAC = await service.openConversation(UIDS[0], UIDS[2]);
+      const convAK = await service.openConversation(UIDS[0], UIDS[3]);
+
+      // Minor privacy defaults: K has readReceipts: false -> A does NOT see peerLastReadSeq; zero birthDate/age
+      assert.equal("peerLastReadSeq" in convAK, false);
+      assert.equal("birthDate" in convAK.peer, false);
+      assert.equal("isMinor" in convAK.peer, false);
+
+      // 2. Send messages, idempotency replay & conflict, history pagination + afterSeq catch-up
+      const idem = randomUUID();
+      const s1 = await service.sendMessage(UIDS[0], convAB.id, {
+        kind: "text",
+        body: "হ্যালো বব",
+        idempotencyKey: idem,
+      });
+      assert.equal(s1.idempotentReplay, false);
+      assert.equal(s1.message.seq, 1);
+
+      const s1Replay = await service.sendMessage(UIDS[0], convAB.id, {
+        kind: "text",
+        body: "হ্যালো বব",
+        idempotencyKey: idem,
+      });
+      assert.equal(s1Replay.idempotentReplay, true);
+      assert.equal(s1Replay.message.id, s1.message.id);
+
+      await assert.rejects(
+        () =>
+          service.sendMessage(UIDS[0], convAB.id, {
+            kind: "text",
+            body: "tampered",
+            idempotencyKey: idem,
+          }),
+        (e: unknown) => e instanceof ApiException && e.getStatus() === 409 && e.code === "VERSION_CONFLICT",
+      );
+
+      const s2 = await service.sendMessage(UIDS[2], convAC.id, {
+        kind: "text",
+        body: "From C",
+        idempotencyKey: randomUUID(),
+      });
+      const s3 = await service.sendMessage(UIDS[3], convAK.id, {
+        kind: "text",
+        body: "From K",
+        idempotencyKey: randomUUID(),
+      });
+      assert.equal(s2.message.seq, 1);
+      assert.equal(s3.message.seq, 1);
+
+      const catchUp = await service.listMessages(UIDS[1], convAB.id, { afterSeq: 0, limit: 10 });
+      assert.equal(catchUp.items.length, 1);
+      assert.equal(catchUp.items[0]?.id, s1.message.id);
+
+      // 3. Preferences: hide AC for A -> excluded from inbox and totalUnread; mute AK
+      const unreadBeforeHide = await service.getUnreadCount(UIDS[0]);
+      assert.equal(unreadBeforeHide.totalUnread, 2); // C + K
+      const prefHidden = await service.updatePreferences(UIDS[0], convAC.id, { hidden: true });
+      assert.equal(prefHidden.hidden, true);
+      assert.equal((await service.getUnreadCount(UIDS[0])).totalUnread, 1); // K only!
+
+      // Block AK -> hidden BEFORE LIMIT from both A and K, uniform 404 everywhere
+      await social.createBlockAndCleanup(UIDS[0], UIDS[3], now, new Date(now.getTime() + 86_400_000));
+      const inboxA = await service.listConversations(UIDS[0], 1);
+      assert.equal(inboxA.items.length, 1);
+      assert.equal(inboxA.items[0]?.id, convAB.id);
+      assert.equal(inboxA.totalUnread, 0);
+      await assert.rejects(
+        () => service.getConversation(UIDS[3], convAK.id),
+        (e: unknown) => e instanceof ApiException && e.getStatus() === 404 && e.code === "CONVERSATION_NOT_FOUND",
+      );
+
+      // Unhiding AC brings it back; reading clears unread and keeps lastReadAt monotonic
+      await service.updatePreferences(UIDS[0], convAC.id, { hidden: false, muted: true });
+      const readRes = await service.markRead(UIDS[0], convAC.id, s2.message.id);
+      assert.equal(readRes.unreadCount, 0);
+      assert.equal(readRes.totalUnread, 0);
+
+      // 4. Chat-restricted sender & suspended sender rejected inside service/repository tx
+      await prisma.user.update({
+        where: { uid: UIDS[0] },
+        data: { restrictedScope: "chat", restrictedUntil: null },
+      });
+      await assert.rejects(
+        () =>
+          service.sendMessage(UIDS[0], convAB.id, {
+            kind: "text",
+            body: "blocked by chat restriction",
+            idempotencyKey: randomUUID(),
+          }),
+        (e: unknown) => e instanceof ApiException && e.getStatus() === 403 && e.code === "CHAT_RESTRICTED",
+      );
+      await prisma.user.update({
+        where: { uid: UIDS[0] },
+        data: { restrictedScope: null, restrictedUntil: null, suspendedAt: now, suspendedUntil: null },
+      });
+      await assert.rejects(
+        () =>
+          service.sendMessage(UIDS[0], convAB.id, {
+            kind: "text",
+            body: "blocked by suspension",
+            idempotencyKey: randomUUID(),
+          }),
+        (e: unknown) => e instanceof ApiException && e.getStatus() === 403 && e.code === "ACCOUNT_SUSPENDED",
+      );
+      await prisma.user.update({
+        where: { uid: UIDS[0] },
+        data: { suspendedAt: null, suspendedUntil: null },
+      });
+
+      // 5. Report message snapshot verification (participant-owned succeeds; foreign message aborts with message_not_found)
+      const badReport = await social.submitReportAtomic({
+        reporterUid: UIDS[0],
+        targetUid: UIDS[1],
+        reason: "harassment",
+        note: "Wrong message ref",
+        alsoBlock: false,
+        messageIds: [s2.message.id], // Belongs to A-C, NOT A-B!
+        dedupeSince: new Date(now.getTime() - 600_000),
+        now,
+        cooldownUntil: new Date(now.getTime() + 86_400_000),
+        requestId: "req-bad-ref",
+      });
+      assert.deepEqual(badReport, { ok: false, reason: "message_not_found" });
+
+      const goodReport = await social.submitReportAtomic({
+        reporterUid: UIDS[0],
+        targetUid: UIDS[1],
+        reason: "harassment",
+        note: "Valid message ref",
+        alsoBlock: false,
+        messageIds: [s1.message.id],
+        dedupeSince: new Date(now.getTime() - 600_000),
+        now,
+        cooldownUntil: new Date(now.getTime() + 86_400_000),
+        requestId: "req-good-ref",
+      });
+      assert.equal(goodReport.ok, true);
+      if (goodReport.ok) {
+        const refs = await prisma.reportMessageRef.findMany({ where: { reportId: goodReport.report.id } });
+        assert.equal(refs.length, 1);
+        assert.equal(refs[0]?.bodySnapshot, "হ্যালো বব");
+      }
+
+      // 6. Unfriend preserves readOnly history and rejects send
+      await social.removeFriendshipAndDuo(UIDS[0], UIDS[1], UIDS[0], now, new Date(now.getTime() + 86_400_000));
+      const detailAfterUnfriend = await service.getConversation(UIDS[1], convAB.id);
+      assert.equal(detailAfterUnfriend.readOnly, true);
+      await assert.rejects(
+        () =>
+          service.sendMessage(UIDS[1], convAB.id, {
+            kind: "text",
+            body: "No longer friends",
+            idempotencyKey: randomUUID(),
+          }),
+        (e: unknown) => e instanceof ApiException && e.getStatus() === 403 && e.code === "NOT_FRIENDS",
+      );
     } finally {
       await cleanupM131Users(prisma);
       await prisma.$disconnect();
