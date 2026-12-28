@@ -1,14 +1,24 @@
-// DuoVerse Prisma Schema — Milestone 12 + Gate 0 Reconciliation
-// Messaging, LiveKit, Coin economy, wallet, shop, inventory, and admin-dashboard tables are intentionally excluded.
+// DuoVerse Prisma Schema — Milestone 13.1 (Messaging & Voice Schema Foundation)
+// LiveKit runtime/workers, messaging REST/Socket.IO delivery, Coin economy, wallet, shop,
+// inventory, and admin-dashboard tables are intentionally excluded.
 //
 // RAW SQL INVARIANTS MAINTAINED IN apps/api/prisma/migrations/ (not natively expressible in Prisma DSL):
-//   - Ordered pairs: friendships_ordered_pair_check, duo_relationships_ordered_pair_check (user_low_uid < user_high_uid)
+//   - Ordered pairs: friendships_ordered_pair_check, duo_relationships_ordered_pair_check,
+//                    conversations_ordered_pair_check (user_low_uid < user_high_uid)
 //   - No self-target: friend_requests_no_self_check, duo_requests_no_self_check, block_relationships_no_self_check,
 //                     reports_no_self_check, room_invites_no_self_check
 //   - Partial unique indexes: friend_requests_pending_pair_key, duo_requests_pending_pair_key, room_invites_pending_pair_room_key
-//   - Numeric CHECKs: matches.move_count >= 0, match_players.seat IN (1, 2), match_players.score >= 0,
+//   - Partial M13.1 indexes: messages_undelivered_gap_idx, voice_revocation_outbox_active_target_uids_gin,
+//                            voice_revocation_outbox_parent_event_id_idx
+//   - Numeric / Unicode CHECKs: matches.move_count >= 0, match_players.seat IN (1, 2), match_players.score >= 0,
 //                     match_players.xp_awarded >= 0, player_game_stats.{wins,draws,losses} >= 0,
-//                     daily_quest_progress.{progress,xp_reward} >= 0 & target > 0, match_ended_outbox.attempts >= 0
+//                     daily_quest_progress.{progress,xp_reward} >= 0 & target > 0, match_ended_outbox.attempts >= 0,
+//                     duo_relationships.voice_epoch >= 1, conversations.last_seq >= 0,
+//                     conversation_participants.{last_delivered_seq,last_read_seq,unread_count} >= 0,
+//                     messages.seq >= 1, messages_body_bounds_check (char_length 1..2000, octet_length <= 8000),
+//                     message_delivery_outbox.{message_seq >= 1, attempts >= 0},
+//                     voice_revocation_outbox.{old_epoch >= 0, target_epoch >= 0, attempts >= 0},
+//                     voice_audit_events.room_epoch >= 1
 //   - Migration safety: NEVER run uncontrolled `prisma migrate dev` against existing migration history;
 //     author explicit reviewed SQL migrations and apply with `prisma migrate deploy`.
 
@@ -131,6 +141,12 @@ model User {
   roomInvitesSent         RoomInvite[]             @relation("RoomInviteSender")
   roomInvitesReceived     RoomInvite[]             @relation("RoomInviteTarget")
   matchEndedOutboxEvents  MatchEndedOutbox[]
+  conversationsLow        Conversation[]           @relation("ConversationLow")
+  conversationsHigh       Conversation[]           @relation("ConversationHigh")
+  conversationMemberships ConversationParticipant[]
+  messagesSent            Message[]                @relation("MessageSender")
+  messageDeliveryOutbox   MessageDeliveryOutbox[]  @relation("MessageOutboxRecipient")
+  voiceAuditEvents        VoiceAuditEvent[]
 
   @@index([role])
   @@index([suspendedAt])
@@ -257,6 +273,8 @@ model DuoRelationship {
   userHighUid String    @map("user_high_uid") @db.VarChar(12)
   active      Boolean   @default(true)
   streakDays  Int       @default(0) @map("streak_days")
+  /// Durable monotonic voice room epoch (PostgreSQL authoritative; CHECK >= 1 in SQL).
+  voiceEpoch  Int       @default(1) @map("voice_epoch")
   startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
   endedAt     DateTime? @map("ended_at") @db.Timestamptz(3)
   endedByUid  String?   @map("ended_by_uid") @db.VarChar(12)
@@ -353,8 +371,9 @@ model Report {
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  reporter User @relation("ReportReporter", fields: [reporterUid], references: [uid], onDelete: Restrict)
-  target   User @relation("ReportTarget", fields: [targetUid], references: [uid], onDelete: Restrict)
+  reporter    User               @relation("ReportReporter", fields: [reporterUid], references: [uid], onDelete: Restrict)
+  target      User               @relation("ReportTarget", fields: [targetUid], references: [uid], onDelete: Restrict)
+  messageRefs ReportMessageRef[]
 
   @@index([reporterUid, createdAt])
   @@index([targetUid, createdAt])
@@ -562,4 +581,210 @@ model MatchEndedOutbox {
   @@index([status, deliveredAt])
   @@index([status, createdAt])
   @@map("match_ended_outbox")
+}
+
+// ---------- Milestone 13.1 Messaging & Durable Voice Schema ----------
+
+enum MessageKind {
+  text
+}
+
+enum VoiceRevocationEventType {
+  duo_ended
+  player_blocked
+  account_suspended
+  voice_restricted
+  room_closed
+  session_revoked
+}
+
+enum VoiceRevocationRoomType {
+  duo
+  room
+  all_active
+}
+
+enum VoiceRevocationStatus {
+  pending
+  processing
+  completed
+  failed
+}
+
+/// Canonical ordered 1:1 conversation (user_low_uid < user_high_uid enforced in SQL CHECK).
+/// `last_message_id` strictly uses ON DELETE RESTRICT (authoritative M13 Section 8).
+model Conversation {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userLowUid    String    @map("user_low_uid") @db.VarChar(12)
+  userHighUid   String    @map("user_high_uid") @db.VarChar(12)
+  lastSeq       BigInt    @default(0) @map("last_seq")
+  lastMessageId String?   @map("last_message_id") @db.Uuid
+  lastMessageAt DateTime? @map("last_message_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  userLow      User                      @relation("ConversationLow", fields: [userLowUid], references: [uid], onDelete: Restrict)
+  userHigh     User                      @relation("ConversationHigh", fields: [userHighUid], references: [uid], onDelete: Restrict)
+  lastMessage  Message?                  @relation("ConversationLastMessage", fields: [lastMessageId], references: [id], onDelete: Restrict)
+  participants ConversationParticipant[]
+  messages     Message[]                 @relation("ConversationMessages")
+  outboxEvents MessageDeliveryOutbox[]
+  reportRefs   ReportMessageRef[]
+
+  @@unique([userLowUid, userHighUid])
+  @@index([lastMessageAt(sort: Desc), id(sort: Desc)], map: "conversations_last_message_at_idx")
+  @@map("conversations")
+}
+
+/// Explicit 1:1 membership, inbox ordering, and authoritative contiguous delivery/read cursors.
+model ConversationParticipant {
+  conversationId   String    @map("conversation_id") @db.Uuid
+  userUid          String    @map("user_uid") @db.VarChar(12)
+  /// Highest CONTIGUOUS sequence delivered to this recipient (never skips unacked gaps).
+  lastDeliveredSeq BigInt    @default(0) @map("last_delivered_seq")
+  lastDeliveredAt  DateTime? @map("last_delivered_at") @db.Timestamptz(3)
+  lastReadSeq      BigInt    @default(0) @map("last_read_seq")
+  lastReadAt       DateTime? @map("last_read_at") @db.Timestamptz(3)
+  unreadCount      Int       @default(0) @map("unread_count")
+  mutedUntil       DateTime? @map("muted_until") @db.Timestamptz(3)
+  hiddenAt         DateTime? @map("hidden_at") @db.Timestamptz(3)
+  lastActivityAt   DateTime  @default(now()) @map("last_activity_at") @db.Timestamptz(3)
+  joinedAt         DateTime  @default(now()) @map("joined_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userUid], references: [uid], onDelete: Restrict)
+
+  @@id([conversationId, userUid])
+  @@index([userUid, hiddenAt, lastActivityAt(sort: Desc), conversationId(sort: Desc)], map: "conversation_participants_inbox_idx")
+  @@map("conversation_participants")
+}
+
+/// Immutable text-only R1 message ledger (Decision 1 & Decision 4 SQL bounds CHECK).
+model Message {
+  id                   String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId       String      @map("conversation_id") @db.Uuid
+  seq                  BigInt
+  senderUid            String      @map("sender_uid") @db.VarChar(12)
+  kind                 MessageKind @default(text)
+  body                 String      @db.VarChar(2000)
+  clientIdempotencyKey String      @map("client_idempotency_key") @db.Uuid
+  deliveredAt          DateTime?   @map("delivered_at") @db.Timestamptz(3)
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Moderator-only soft redaction metadata (never exposed directly to players).
+  redactedAt           DateTime?   @map("redacted_at") @db.Timestamptz(3)
+  redactionReason      String?     @map("redaction_reason") @db.VarChar(120)
+
+  conversation       Conversation            @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Restrict)
+  sender             User                    @relation("MessageSender", fields: [senderUid], references: [uid], onDelete: Restrict)
+  lastInConversation Conversation[]          @relation("ConversationLastMessage")
+  outboxEvents       MessageDeliveryOutbox[]
+  reportRefs         ReportMessageRef[]
+
+  @@unique([conversationId, seq])
+  @@unique([conversationId, senderUid, clientIdempotencyKey])
+  @@index([conversationId, senderUid, seq], map: "messages_unread_idx")
+  @@index([createdAt], map: "messages_created_at_idx")
+  @@map("messages")
+}
+
+/// Durable transactional outbox for future M13.3 reliable message delivery (`msg-new:<messageId>:<recipientUid>`).
+model MessageDeliveryOutbox {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId           String            @unique @map("event_id") @db.VarChar(160)
+  conversationId    String            @map("conversation_id") @db.Uuid
+  messageId         String            @map("message_id") @db.Uuid
+  messageSeq        BigInt            @map("message_seq")
+  recipientUid      String            @map("recipient_uid") @db.VarChar(12)
+  status            OutboxEventStatus @default(pending)
+  attempts          Int               @default(0)
+  nextAttemptAt     DateTime          @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lockedUntil       DateTime?         @map("locked_until") @db.Timestamptz(3)
+  leaseToken        String?           @map("lease_token") @db.Uuid
+  deliveryAttemptId String?           @map("delivery_attempt_id") @db.Uuid
+  lastError         String?           @map("last_error") @db.VarChar(240)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  deliveredAt       DateTime?         @map("delivered_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  message      Message      @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  recipient    User         @relation("MessageOutboxRecipient", fields: [recipientUid], references: [uid], onDelete: Restrict)
+
+  @@unique([messageId, recipientUid])
+  @@index([status, nextAttemptAt, lockedUntil])
+  @@index([recipientUid, status, createdAt])
+  @@index([messageId])
+  @@index([status, deliveredAt])
+  @@index([conversationId, messageSeq])
+  @@map("message_delivery_outbox")
+}
+
+/// Moderator-only immutable snapshot linking reports to specific messages (zero player read access).
+model ReportMessageRef {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reportId       String   @map("report_id") @db.Uuid
+  messageId      String   @map("message_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  bodySnapshot   String   @map("body_snapshot") @db.VarChar(2000)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  report       Report       @relation(fields: [reportId], references: [id], onDelete: Restrict)
+  message      Message      @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+
+  @@unique([reportId, messageId])
+  @@index([conversationId, messageId])
+  @@map("report_message_refs")
+}
+
+/// Canonical durable voice revocation outbox schema (authoritative M13 Section 7E).
+/// Runtime workers & LiveKit integration arrive in M13.5.
+model VoiceRevocationOutbox {
+  id                String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  parentEventId     String?                  @map("parent_event_id") @db.Uuid
+  expansionComplete Boolean                  @default(true) @map("expansion_complete")
+  eventId           String                   @unique @map("event_id") @db.VarChar(160)
+  eventType         VoiceRevocationEventType @map("event_type")
+  roomType          VoiceRevocationRoomType  @map("room_type")
+  roomRef           String                   @map("room_ref") @db.VarChar(64)
+  oldEpoch          Int                      @map("old_epoch")
+  targetEpoch       Int                      @map("target_epoch")
+  targetUids        String[]                 @map("target_uids") @db.VarChar(12)
+  removedUids       String[]                 @default([]) @map("removed_uids") @db.VarChar(12)
+  status            VoiceRevocationStatus    @default(pending)
+  attempts          Int                      @default(0)
+  nextAttemptAt     DateTime                 @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lockedUntil       DateTime?                @map("locked_until") @db.Timestamptz(3)
+  leaseToken        String?                  @map("lease_token") @db.Uuid
+  lastError         String?                  @map("last_error") @db.VarChar(240)
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt       DateTime?                @map("completed_at") @db.Timestamptz(3)
+
+  parent   VoiceRevocationOutbox?  @relation("VoiceRevocationParent", fields: [parentEventId], references: [id], onDelete: Restrict)
+  children VoiceRevocationOutbox[] @relation("VoiceRevocationParent")
+
+  /// PostgreSQL NULLS DISTINCT allows multiple standalone rows (parent_event_id IS NULL)
+  /// while guaranteeing at most ONE child row per (parent, room_type, room_ref).
+  @@unique([parentEventId, roomType, roomRef])
+  @@index([status, nextAttemptAt, lockedUntil])
+  @@index([roomType, roomRef, status])
+  @@map("voice_revocation_outbox")
+}
+
+/// Metadata-only voice security audit trail (zero audio recordings, zero tokens/secrets).
+model VoiceAuditEvent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorUid  String   @map("actor_uid") @db.VarChar(12)
+  roomType  String   @map("room_type") @db.VarChar(16)
+  roomRef   String   @map("room_ref") @db.VarChar(64)
+  roomEpoch Int      @map("room_epoch")
+  eventType String   @map("event_type") @db.VarChar(64)
+  requestId String   @map("request_id") @db.VarChar(64)
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User @relation(fields: [actorUid], references: [uid], onDelete: Restrict)
+
+  @@index([actorUid, createdAt])
+  @@index([eventType, createdAt])
+  @@map("voice_audit_events")
 }
