@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --experimental-strip-types --test src/games/tic-tac-toe/engine.test.ts src/games/four-in-a-row/engine.test.ts src/games/memory-match/engine.test.ts src/features/social/relationship.test.ts src/features/ranks/ranking.test.ts src/features/settings/account-lifecycle.test.ts src/stores/use-realtime-store.test.ts",
+    "test": "node --experimental-strip-types --test src/games/tic-tac-toe/engine.test.ts src/games/four-in-a-row/engine.test.ts src/games/memory-match/engine.test.ts src/features/social/relationship.test.ts src/features/ranks/ranking.test.ts src/features/settings/account-lifecycle.test.ts src/stores/use-realtime-store.test.ts src/features/messaging/messaging-logic.test.ts src/features/messaging/messaging-cache.test.ts",
     "contracts:build": "pnpm --filter @duoverse/contracts build",
     "contracts:typecheck": "pnpm --filter @duoverse/contracts typecheck",
     "contracts:test": "pnpm --filter @duoverse/contracts test",
