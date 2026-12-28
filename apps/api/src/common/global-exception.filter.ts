@@ -17,6 +17,7 @@ function statusToDefaultCode(status: number): ApiErrorCode {
   if (status === HttpStatus.UNAUTHORIZED) return "UNAUTHENTICATED";
   if (status === HttpStatus.NOT_FOUND) return "NOT_FOUND";
   if (status === HttpStatus.CONFLICT) return "INVALID_STATE_TRANSITION";
+  if (status === HttpStatus.PAYLOAD_TOO_LARGE) return "MESSAGE_TOO_LONG";
   if (status === HttpStatus.TOO_MANY_REQUESTS) return "RATE_LIMITED";
   return "INTERNAL_ERROR";
 }
