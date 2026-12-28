@@ -1,25 +1,40 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma } from "@prisma/client";
-import type { AvatarConfigDTO } from "@duoverse/contracts";
+import { Prisma } from "@prisma/client";
+import type { AvatarConfigDTO, MessageDTO, MessageNewDeliveryEnvelopeDTO } from "@duoverse/contracts";
 import { isScopeRestricted } from "../auth/auth.guards";
+import { computeOutboxBackoffMs } from "../common/outbox-helpers";
+import {
+  lockUidPair,
+  txIsBlockedEitherWay,
+  txSuppressPendingOutboxForPair,
+} from "../common/pair-locks";
 import { PrismaService } from "../database/prisma.service";
-import { lockUidPair, txIsBlockedEitherWay } from "../social/prisma-social.repository";
 import { clampPageLimit, isUserCurrentlySuspended, orderUidPair } from "../social/social.constants";
 import { DEFAULT_PRIVACY_SETTINGS } from "../social/social.types";
 import {
   buildMessageOutboxEventId,
   encodeInboxCursor,
+  MESSAGE_OUTBOX_EXHAUSTED_ERROR,
+  MESSAGE_OUTBOX_LONG_OFFLINE_ERROR,
+  MESSAGE_OUTBOX_OFFLINE_RETRY_MS,
+  MESSAGE_OUTBOX_SUPPRESSED_ERROR,
+  MESSAGE_OUTBOX_SUSPENDED_ERROR,
   PERMANENT_MUTE_UTC,
+  REDACTED_BODY_PLACEHOLDER,
   validateMessageBodyForPersistence,
   type InboxCursor,
 } from "./messaging.constants";
 import type {
+  AuthorizeAndEmitMessageOutboxInput,
+  AuthorizeAndEmitMessageOutboxResult,
   ConversationDetailForActor,
   ConversationInboxRow,
   ConversationParticipantRecord,
   ConversationRecord,
   ConversationViewForActor,
   MarkConversationReadResult,
+  MessageBatchAckResult,
+  MessageClientAckResult,
   MessageOutboxRecord,
   MessageRecord,
   MessagesListForActor,
@@ -29,6 +44,74 @@ import type {
   PersistMessageResult,
   UpdateConversationPrefsResult,
 } from "./messaging.types";
+
+/** Sentinel thrown inside `$transaction` so Prisma rolls back the entire batch on outbox corruption. */
+export class MessageOutboxIntegrityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MessageOutboxIntegrityError";
+  }
+}
+
+function getPgSqlState(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) return null;
+  const e = error as { code?: unknown; meta?: { code?: unknown } };
+  if (typeof e.meta?.code === "string") return e.meta.code;
+  if (typeof e.code === "string") return e.code;
+  return null;
+}
+
+function mapRawOutboxRow(r: {
+  id: string;
+  event_id: string;
+  conversation_id: string;
+  message_id: string;
+  message_seq: bigint;
+  recipient_uid: string;
+  status: "pending" | "processing" | "delivered" | "failed";
+  attempts: number;
+  next_attempt_at: Date;
+  locked_until: Date | null;
+  lease_token: string | null;
+  delivery_attempt_id: string | null;
+  last_error: string | null;
+  created_at: Date;
+  delivered_at: Date | null;
+}): MessageOutboxRecord {
+  return {
+    id: r.id,
+    eventId: r.event_id,
+    conversationId: r.conversation_id,
+    messageId: r.message_id,
+    messageSeq: r.message_seq,
+    recipientUid: r.recipient_uid,
+    status: r.status,
+    attempts: r.attempts,
+    nextAttemptAt: r.next_attempt_at,
+    lockedUntil: r.locked_until,
+    leaseToken: r.lease_token,
+    deliveryAttemptId: r.delivery_attempt_id,
+    lastError: r.last_error,
+    createdAt: r.created_at,
+    deliveredAt: r.delivered_at,
+  };
+}
+
+function toEnvelopeMessageDto(msg: MessageRecord): MessageDTO {
+  const redacted = msg.redactedAt !== null;
+  return {
+    id: msg.id,
+    conversationId: msg.conversationId,
+    seq: Number(msg.seq),
+    senderUid: msg.senderUid,
+    kind: msg.kind,
+    body: redacted ? REDACTED_BODY_PLACEHOLDER : msg.body,
+    deliveredAtIso: msg.deliveredAt ? msg.deliveredAt.toISOString() : null,
+    deliveryStatus: msg.deliveredAt ? "delivered" : "sent",
+    ...(redacted ? { redacted: true } : {}),
+    createdAtIso: msg.createdAt.toISOString(),
+  };
+}
 
 type TxClient = Prisma.TransactionClient;
 
@@ -956,7 +1039,7 @@ export class PrismaMessagingRepository implements MessagingRepository {
 
   /**
    * Transactionally suppresses all unresolved delivery outbox rows between a blocked pair.
-   * Obeys L1 -> L2 -> L3 -> L4 (`event_id ASC FOR UPDATE`). Wired into blockPlayer in M13.3.
+   * Obeys L1 -> L2 -> L3 -> L4 (`event_id ASC FOR UPDATE`). Delegates to shared `txSuppressPendingOutboxForPair`.
    */
   async suppressPendingOutboxForPair(
     uidA: string,
@@ -966,47 +1049,856 @@ export class PrismaMessagingRepository implements MessagingRepository {
     const [low, high] = orderUidPair(uidA, uidB);
     return this.prisma.$transaction(async (tx) => {
       await lockUidPair(tx, low, high);
+      const res = await txSuppressPendingOutboxForPair(tx, low, high, now);
+      return { suppressedCount: res.suppressedCount };
+    });
+  }
 
-      const convRows = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT "id"
-        FROM "conversations"
-        WHERE "user_low_uid" = ${low} AND "user_high_uid" = ${high}
-        FOR UPDATE
-      `;
-      const conversationId = convRows[0]?.id;
-      if (!conversationId) return { suppressedCount: 0 };
+  /**
+   * Multi-instance safe PostgreSQL outbox claim (`FOR UPDATE SKIP LOCKED`).
+   * Excludes `SUPPRESSED_BY_BLOCK` and `RECIPIENT_LONG_OFFLINE_PULL_ONLY`.
+   * Rotates independent `lease_token` and client-facing `delivery_attempt_id`.
+   */
+  async claimDueMessageOutboxEvents(
+    now: Date,
+    limit: number,
+    leaseMs: number,
+    maxAttempts: number,
+  ): Promise<MessageOutboxRecord[]> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    await this.prisma.$executeRaw`
+      UPDATE "message_delivery_outbox"
+      SET
+        "status" = 'failed',
+        "locked_until" = NULL,
+        "lease_token" = NULL,
+        "delivery_attempt_id" = NULL,
+        "last_error" = ${MESSAGE_OUTBOX_EXHAUSTED_ERROR}
+      WHERE "status" = 'processing'
+        AND "locked_until" <= ${now}
+        AND "attempts" >= ${maxAttempts}
+        AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_SUPPRESSED_ERROR}
+        AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_LONG_OFFLINE_ERROR};
+    `;
 
-      await tx.$executeRaw`
-        SELECT "user_uid"
-        FROM "conversation_participants"
-        WHERE "conversation_id" = ${conversationId}::uuid
-        ORDER BY "user_uid" ASC
-        FOR UPDATE
-      `;
-
-      const lockedRows = await tx.$queryRaw<Array<{ id: string }>>`
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        event_id: string;
+        conversation_id: string;
+        message_id: string;
+        message_seq: bigint;
+        recipient_uid: string;
+        status: "pending" | "processing" | "delivered" | "failed";
+        attempts: number;
+        next_attempt_at: Date;
+        locked_until: Date | null;
+        lease_token: string | null;
+        delivery_attempt_id: string | null;
+        last_error: string | null;
+        created_at: Date;
+        delivered_at: Date | null;
+      }>
+    >`
+      WITH claimed AS (
         SELECT "id"
         FROM "message_delivery_outbox"
-        WHERE "conversation_id" = ${conversationId}::uuid
-          AND "status" IN ('pending', 'processing', 'failed')
-          AND ("last_error" IS NULL OR "last_error" <> 'SUPPRESSED_BY_BLOCK')
-        ORDER BY "event_id" ASC
+        WHERE (
+          ("status" = 'pending' AND "next_attempt_at" <= ${now})
+          OR ("status" = 'failed' AND "attempts" < ${maxAttempts} AND "next_attempt_at" <= ${now})
+          OR ("status" = 'processing' AND "locked_until" <= ${now} AND "attempts" < ${maxAttempts})
+        )
+          AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_SUPPRESSED_ERROR}
+          AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_LONG_OFFLINE_ERROR}
+        ORDER BY "next_attempt_at" ASC, "created_at" ASC
+        LIMIT ${safeLimit}
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE "message_delivery_outbox" o
+      SET
+        "status" = 'processing',
+        "locked_until" = ${leaseUntil},
+        "lease_token" = gen_random_uuid(),
+        "delivery_attempt_id" = gen_random_uuid(),
+        "attempts" = o."attempts" + 1
+      FROM claimed
+      WHERE o."id" = claimed."id"
+      RETURNING
+        o."id",
+        o."event_id",
+        o."conversation_id",
+        o."message_id",
+        o."message_seq",
+        o."recipient_uid",
+        o."status",
+        o."attempts",
+        o."next_attempt_at",
+        o."locked_until",
+        o."lease_token",
+        o."delivery_attempt_id",
+        o."last_error",
+        o."created_at",
+        o."delivered_at";
+    `;
+    return rows.map(mapRawOutboxRow);
+  }
+
+  /**
+   * Reconnect replay claim strictly scoped to `recipientUid` (ignores `next_attempt_at`
+   * so users reconnecting after offline backoff receive queued messages immediately).
+   */
+  async claimPendingMessageOutboxForRecipient(
+    recipientUid: string,
+    now: Date,
+    limit: number,
+    leaseMs: number,
+    maxAttempts: number,
+  ): Promise<MessageOutboxRecord[]> {
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    await this.prisma.$executeRaw`
+      UPDATE "message_delivery_outbox"
+      SET
+        "status" = 'failed',
+        "locked_until" = NULL,
+        "lease_token" = NULL,
+        "delivery_attempt_id" = NULL,
+        "last_error" = ${MESSAGE_OUTBOX_EXHAUSTED_ERROR}
+      WHERE "recipient_uid" = ${recipientUid}
+        AND "status" = 'processing'
+        AND "locked_until" <= ${now}
+        AND "attempts" >= ${maxAttempts}
+        AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_SUPPRESSED_ERROR}
+        AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_LONG_OFFLINE_ERROR};
+    `;
+
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        event_id: string;
+        conversation_id: string;
+        message_id: string;
+        message_seq: bigint;
+        recipient_uid: string;
+        status: "pending" | "processing" | "delivered" | "failed";
+        attempts: number;
+        next_attempt_at: Date;
+        locked_until: Date | null;
+        lease_token: string | null;
+        delivery_attempt_id: string | null;
+        last_error: string | null;
+        created_at: Date;
+        delivered_at: Date | null;
+      }>
+    >`
+      WITH claimed AS (
+        SELECT "id"
+        FROM "message_delivery_outbox"
+        WHERE "recipient_uid" = ${recipientUid}
+          AND (
+            "status" = 'pending'
+            OR ("status" = 'failed' AND "attempts" < ${maxAttempts})
+            OR ("status" = 'processing' AND "locked_until" <= ${now} AND "attempts" < ${maxAttempts})
+          )
+          AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_SUPPRESSED_ERROR}
+          AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_LONG_OFFLINE_ERROR}
+        ORDER BY "conversation_id" ASC, "message_seq" ASC, "created_at" ASC
+        LIMIT ${safeLimit}
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE "message_delivery_outbox" o
+      SET
+        "status" = 'processing',
+        "locked_until" = ${leaseUntil},
+        "lease_token" = gen_random_uuid(),
+        "delivery_attempt_id" = gen_random_uuid(),
+        "attempts" = o."attempts" + 1
+      FROM claimed
+      WHERE o."id" = claimed."id"
+      RETURNING
+        o."id",
+        o."event_id",
+        o."conversation_id",
+        o."message_id",
+        o."message_seq",
+        o."recipient_uid",
+        o."status",
+        o."attempts",
+        o."next_attempt_at",
+        o."locked_until",
+        o."lease_token",
+        o."delivery_attempt_id",
+        o."last_error",
+        o."created_at",
+        o."delivered_at";
+    `;
+    return rows.map(mapRawOutboxRow);
+  }
+
+  /**
+   * Conditional retry/failure update fenced by active `lease_token`.
+   * When `refundAttempt === true` (offline recipient), atomically refunds the attempt so
+   * offline duration never exhausts the 12-attempt connected-delivery ACK budget.
+   */
+  async markMessageOutboxRetry(
+    eventId: string,
+    errorCode: string,
+    nextAttemptAt: Date,
+    terminal: boolean,
+    leaseToken: string,
+    refundAttempt = false,
+  ): Promise<boolean> {
+    const safeError = errorCode.slice(0, 240);
+    if (refundAttempt && !terminal) {
+      const count = await this.prisma.$executeRaw`
+        UPDATE "message_delivery_outbox"
+        SET
+          "status" = 'pending',
+          "locked_until" = NULL,
+          "lease_token" = NULL,
+          "delivery_attempt_id" = NULL,
+          "next_attempt_at" = ${nextAttemptAt},
+          "last_error" = ${safeError},
+          "attempts" = GREATEST(0, "attempts" - 1)
+        WHERE "event_id" = ${eventId}
+          AND "status" = 'processing'
+          AND "lease_token" = ${leaseToken}::uuid;
+      `;
+      return count === 1;
+    }
+
+    const res = await this.prisma.messageDeliveryOutbox.updateMany({
+      where: {
+        eventId,
+        status: "processing",
+        leaseToken,
+      },
+      data: {
+        status: terminal ? "failed" : "pending",
+        lockedUntil: null,
+        leaseToken: null,
+        deliveryAttemptId: null,
+        nextAttemptAt,
+        lastError: safeError,
+      },
+    });
+    return res.count === 1;
+  }
+
+  /**
+   * Authoritative M13 Section 4 Op #11 & Section 5 serialized pre-emit gate.
+   *
+   * Holds L1 `lockUidPair` -> L2 `conversations` -> L3 `conversation_participants`
+   * -> L4 `message_delivery_outbox` while invoking synchronous, non-blocking `emitSync(envelope)`.
+   * ZERO `await`, ZERO `fetchSockets()`, ZERO network ACK wait while holding L1.
+   * Uses `lock_timeout = 1000ms` and `statement_timeout = 1500ms`.
+   * Retries ONLY on `40P01`/`40001` strictly BEFORE `emitSync` was ever invoked.
+   */
+  async authorizeAndEmitMessageOutbox(
+    input: AuthorizeAndEmitMessageOutboxInput,
+  ): Promise<AuthorizeAndEmitMessageOutboxResult> {
+    const { item, now, maxAttempts, emitSync, onPgLockEvent } = input;
+    if (!item.leaseToken || !item.deliveryAttemptId) {
+      return { outcome: "skipped_stale_lease" };
+    }
+
+    // Non-locking pre-read: immutable routing keys & message payload only.
+    const [conv, msg] = await Promise.all([
+      this.prisma.conversation.findUnique({
+        where: { id: item.conversationId },
+        select: { id: true, userLowUid: true, userHighUid: true },
+      }),
+      this.prisma.message.findUnique({
+        where: { id: item.messageId },
+      }),
+    ]);
+    if (!conv || !msg) {
+      await this.markMessageOutboxRetry(
+        item.eventId,
+        "MESSAGE_OR_CONVERSATION_MISSING",
+        new Date(now.getTime() + MESSAGE_OUTBOX_OFFLINE_RETRY_MS),
+        true,
+        item.leaseToken,
+      );
+      return { outcome: "skipped_stale_lease" };
+    }
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      let emitAttempted = false;
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            await tx.$executeRaw`SET LOCAL lock_timeout = '1000ms'`;
+            await tx.$executeRaw`SET LOCAL statement_timeout = '1500ms'`;
+
+            // L1: Canonical pair lock
+            await lockUidPair(tx, conv.userLowUid, conv.userHighUid);
+
+            // L2: Conversation row
+            await tx.$executeRaw`
+              SELECT "id" FROM "conversations" WHERE "id" = ${conv.id}::uuid FOR UPDATE
+            `;
+
+            // L3: Recipient participant row
+            const partRows = await tx.$queryRaw<Array<{ unread_count: number }>>`
+              SELECT "unread_count"
+              FROM "conversation_participants"
+              WHERE "conversation_id" = ${conv.id}::uuid
+                AND "user_uid" = ${item.recipientUid}
+              FOR UPDATE
+            `;
+            const recipientPart = partRows[0];
+
+            // L4: Outbox row
+            const outboxRows = await tx.$queryRaw<
+              Array<{
+                id: string;
+                status: string;
+                lease_token: string | null;
+                delivery_attempt_id: string | null;
+                locked_until: Date | null;
+                attempts: number;
+                last_error: string | null;
+              }>
+            >`
+              SELECT "id", "status", "lease_token", "delivery_attempt_id", "locked_until", "attempts", "last_error"
+              FROM "message_delivery_outbox"
+              WHERE "event_id" = ${item.eventId}
+              FOR UPDATE
+            `;
+            const lockedOutbox = outboxRows[0];
+            if (
+              !lockedOutbox ||
+              !recipientPart ||
+              lockedOutbox.status !== "processing" ||
+              lockedOutbox.lease_token !== item.leaseToken ||
+              lockedOutbox.delivery_attempt_id !== item.deliveryAttemptId ||
+              !lockedOutbox.locked_until ||
+              lockedOutbox.locked_until.getTime() <= now.getTime() ||
+              lockedOutbox.last_error === MESSAGE_OUTBOX_SUPPRESSED_ERROR
+            ) {
+              return { outcome: "skipped_stale_lease" as const };
+            }
+
+            if (await txIsBlockedEitherWay(tx, conv.userLowUid, conv.userHighUid)) {
+              await tx.messageDeliveryOutbox.update({
+                where: { id: lockedOutbox.id },
+                data: {
+                  status: "failed",
+                  lastError: MESSAGE_OUTBOX_SUPPRESSED_ERROR,
+                  leaseToken: null,
+                  deliveryAttemptId: null,
+                  lockedUntil: null,
+                  nextAttemptAt: now,
+                },
+              });
+              return { outcome: "suppressed_by_block" as const };
+            }
+
+            const recipientUser = await tx.user.findUnique({
+              where: { uid: item.recipientUid },
+              select: { suspendedAt: true, suspendedUntil: true },
+            });
+            if (!recipientUser || isUserCurrentlySuspended(recipientUser, now)) {
+              await tx.messageDeliveryOutbox.update({
+                where: { id: lockedOutbox.id },
+                data: {
+                  status: "pending",
+                  lastError: MESSAGE_OUTBOX_SUSPENDED_ERROR,
+                  leaseToken: null,
+                  deliveryAttemptId: null,
+                  lockedUntil: null,
+                  nextAttemptAt: new Date(now.getTime() + MESSAGE_OUTBOX_OFFLINE_RETRY_MS),
+                  attempts: Math.max(0, lockedOutbox.attempts - 1),
+                },
+              });
+              return { outcome: "deferred_suspended" as const };
+            }
+
+            const envelope: MessageNewDeliveryEnvelopeDTO = {
+              eventId: item.eventId,
+              deliveryAttemptId: item.deliveryAttemptId!,
+              conversationId: conv.id,
+              message: toEnvelopeMessageDto(mapMessage(msg)),
+              unreadCount: Number(recipientPart.unread_count),
+            };
+
+            // Synchronous non-blocking emit strictly BEFORE releasing L1.
+            emitAttempted = true;
+            try {
+              emitSync(envelope);
+              return { outcome: "emitted" as const };
+            } catch (syncError) {
+              const terminal = lockedOutbox.attempts >= maxAttempts;
+              const errorName = syncError instanceof Error ? syncError.name : "EmitError";
+              const backoffMs = computeOutboxBackoffMs(lockedOutbox.attempts);
+              await tx.messageDeliveryOutbox.update({
+                where: { id: lockedOutbox.id },
+                data: {
+                  status: terminal ? "failed" : "pending",
+                  lastError: errorName.slice(0, 240),
+                  leaseToken: null,
+                  deliveryAttemptId: null,
+                  lockedUntil: null,
+                  nextAttemptAt: new Date(now.getTime() + backoffMs),
+                },
+              });
+              return { outcome: "emit_error_retried" as const, terminal, errorName };
+            }
+          },
+          { maxWait: 2_000, timeout: 5_000 },
+        );
+      } catch (error) {
+        const sqlState = getPgSqlState(error);
+        if (sqlState === "40P01") onPgLockEvent?.("pg_deadlock_total");
+        else if (sqlState === "40001") onPgLockEvent?.("pg_serialization_conflict_total");
+        else if (sqlState === "55P03") onPgLockEvent?.("pg_lock_timeout_total");
+
+        // NEVER retry if `emitSync` was already invoked (Section 4).
+        if (!emitAttempted && (sqlState === "40P01" || sqlState === "40001") && attempt < 2) {
+          const jitterMs = 10 + Math.floor(Math.random() * 40);
+          await new Promise((r) => setTimeout(r, jitterMs));
+          continue;
+        }
+        if (!emitAttempted && sqlState === "55P03") {
+          return { outcome: "lock_timeout_deferred" };
+        }
+        throw error;
+      }
+    }
+    return { outcome: "lock_timeout_deferred" };
+  }
+
+  /**
+   * Authoritative M13 Section 4 Op #4 single-message client receipt ACK.
+   * Non-enumerating 404 on missing, wrong recipient, blocked, or `SUPPRESSED_BY_BLOCK`.
+   * Strictly advances `last_delivered_seq` to the highest CONTIGUOUS delivered prefix.
+   */
+  async acknowledgeMessageDeliveryByClient(input: {
+    eventId: string;
+    recipientUid: string;
+    deliveryAttemptId: string;
+    ackedAt: Date;
+  }): Promise<MessageClientAckResult> {
+    // Non-locking pre-read: immutable routing keys only.
+    const pre = await this.prisma.messageDeliveryOutbox.findUnique({
+      where: { eventId: input.eventId },
+      select: {
+        conversationId: true,
+        messageId: true,
+        recipientUid: true,
+        conversation: { select: { userLowUid: true, userHighUid: true } },
+        message: { select: { senderUid: true } },
+      },
+    });
+    if (!pre || pre.recipientUid !== input.recipientUid) {
+      return { ok: false, status: "not_found" };
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      // L1 -> L2 -> L3 -> L4 (messages -> message_delivery_outbox)
+      await lockUidPair(tx, pre.conversation.userLowUid, pre.conversation.userHighUid);
+      if (await txIsBlockedEitherWay(tx, pre.conversation.userLowUid, pre.conversation.userHighUid)) {
+        return { ok: false, status: "conversation_not_found" };
+      }
+
+      await tx.$executeRaw`
+        SELECT "id" FROM "conversations" WHERE "id" = ${pre.conversationId}::uuid FOR UPDATE
+      `;
+
+      const partRows = await tx.$queryRaw<
+        Array<{ last_delivered_seq: bigint; last_delivered_at: Date | null }>
+      >`
+        SELECT "last_delivered_seq", "last_delivered_at"
+        FROM "conversation_participants"
+        WHERE "conversation_id" = ${pre.conversationId}::uuid
+          AND "user_uid" = ${input.recipientUid}
         FOR UPDATE
       `;
-      if (lockedRows.length === 0) return { suppressedCount: 0 };
+      const part = partRows[0];
+      if (!part) return { ok: false, status: "conversation_not_found" };
 
-      const res = await tx.messageDeliveryOutbox.updateMany({
-        where: { id: { in: lockedRows.map((r) => r.id) } },
+      const msgRows = await tx.$queryRaw<
+        Array<{ id: string; seq: bigint; sender_uid: string; delivered_at: Date | null }>
+      >`
+        SELECT "id", "seq", "sender_uid", "delivered_at"
+        FROM "messages"
+        WHERE "id" = ${pre.messageId}::uuid
+        FOR UPDATE
+      `;
+      const msg = msgRows[0];
+      if (!msg) return { ok: false, status: "not_found" };
+
+      const outboxRows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          status: "pending" | "processing" | "delivered" | "failed";
+          lease_token: string | null;
+          delivery_attempt_id: string | null;
+          locked_until: Date | null;
+          last_error: string | null;
+        }>
+      >`
+        SELECT "id", "status", "lease_token", "delivery_attempt_id", "locked_until", "last_error"
+        FROM "message_delivery_outbox"
+        WHERE "event_id" = ${input.eventId}
+        FOR UPDATE
+      `;
+      const outbox = outboxRows[0];
+      if (!outbox) return { ok: false, status: "not_found" };
+      if (outbox.last_error === MESSAGE_OUTBOX_SUPPRESSED_ERROR) {
+        return { ok: false, status: "conversation_not_found" };
+      }
+
+      if (outbox.status === "delivered") {
+        return {
+          ok: true,
+          status: "already_delivered",
+          conversationId: pre.conversationId,
+          messageId: msg.id,
+          messageSeq: msg.seq,
+          senderUid: msg.sender_uid,
+          lastDeliveredSeq: part.last_delivered_seq,
+          deliveredAt: msg.delivered_at ?? input.ackedAt,
+        };
+      }
+
+      if (
+        outbox.status !== "processing" ||
+        !outbox.lease_token ||
+        outbox.delivery_attempt_id !== input.deliveryAttemptId ||
+        !outbox.locked_until ||
+        outbox.locked_until.getTime() <= input.ackedAt.getTime()
+      ) {
+        return { ok: false, status: "stale_attempt" };
+      }
+
+      const effectiveDeliveredAt = msg.delivered_at ?? input.ackedAt;
+      if (msg.delivered_at === null) {
+        await tx.message.update({
+          where: { id: msg.id },
+          data: { deliveredAt: effectiveDeliveredAt },
+        });
+      }
+
+      await tx.messageDeliveryOutbox.update({
+        where: { id: outbox.id },
         data: {
-          status: "failed",
-          lastError: "SUPPRESSED_BY_BLOCK",
+          status: "delivered",
+          deliveredAt: input.ackedAt,
+          lockedUntil: null,
           leaseToken: null,
           deliveryAttemptId: null,
-          lockedUntil: null,
-          nextAttemptAt: now,
+          lastError: null,
         },
       });
-      return { suppressedCount: res.count };
+
+      const nextContiguous = await computeNextContiguousDeliveredSeq(
+        tx,
+        pre.conversationId,
+        input.recipientUid,
+        part.last_delivered_seq,
+      );
+      if (nextContiguous > part.last_delivered_seq || part.last_delivered_at === null) {
+        await tx.conversationParticipant.update({
+          where: {
+            conversationId_userUid: {
+              conversationId: pre.conversationId,
+              userUid: input.recipientUid,
+            },
+          },
+          data: {
+            lastDeliveredSeq: nextContiguous,
+            lastDeliveredAt: input.ackedAt,
+          },
+        });
+      }
+
+      return {
+        ok: true,
+        status: "delivered",
+        conversationId: pre.conversationId,
+        messageId: msg.id,
+        messageSeq: msg.seq,
+        senderUid: msg.sender_uid,
+        lastDeliveredSeq: nextContiguous,
+        deliveredAt: effectiveDeliveredAt,
+      };
+    });
+  }
+
+  /**
+   * Authoritative M13 Section 4 Op #5 & Section 6B atomic batch delivery ACK.
+   * - Missing / cross-conversation / wrong-owner seq aborts entire tx with `404 NOT_FOUND`.
+   * - Blocked pair or any `SUPPRESSED_BY_BLOCK` row aborts entire tx with `404 CONVERSATION_NOT_FOUND`.
+   * - Undelivered message lacking exact 1 matching recipient-bound outbox row throws
+   *   `MessageOutboxIntegrityError`, rolling back the entire batch and returning `integrity_error` (500).
+   * - Already-delivered message with 0 outbox rows (pruned after 7d) is harmless.
+   * - Advances `last_delivered_seq` strictly over the contiguous delivered prefix.
+   */
+  async acknowledgeMessageDeliveryBatch(input: {
+    conversationId: string;
+    recipientUid: string;
+    messageSeqs: number[];
+    ackedAt: Date;
+  }): Promise<MessageBatchAckResult> {
+    const seqBigInts = [...new Set(input.messageSeqs)]
+      .sort((a, b) => a - b)
+      .map((s) => BigInt(s));
+    if (seqBigInts.length === 0) {
+      return { ok: false, status: "not_found" };
+    }
+
+    // Non-locking pre-read: immutable routing keys only.
+    const routing = await this.prisma.conversation.findUnique({
+      where: { id: input.conversationId },
+      select: { id: true, userLowUid: true, userHighUid: true },
+    });
+    if (
+      !routing ||
+      (routing.userLowUid !== input.recipientUid && routing.userHighUid !== input.recipientUid)
+    ) {
+      return { ok: false, status: "conversation_not_found" };
+    }
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        // L1 -> L2 -> L3 -> L4 (messages ORDER BY seq ASC -> message_delivery_outbox ORDER BY event_id ASC)
+        await lockUidPair(tx, routing.userLowUid, routing.userHighUid);
+        if (await txIsBlockedEitherWay(tx, routing.userLowUid, routing.userHighUid)) {
+          return { ok: false, status: "conversation_not_found" };
+        }
+
+        await tx.$executeRaw`
+          SELECT "id" FROM "conversations" WHERE "id" = ${input.conversationId}::uuid FOR UPDATE
+        `;
+
+        const partRows = await tx.$queryRaw<
+          Array<{ last_delivered_seq: bigint; last_delivered_at: Date | null }>
+        >`
+          SELECT "last_delivered_seq", "last_delivered_at"
+          FROM "conversation_participants"
+          WHERE "conversation_id" = ${input.conversationId}::uuid
+            AND "user_uid" = ${input.recipientUid}
+          FOR UPDATE
+        `;
+        const part = partRows[0];
+        if (!part) return { ok: false, status: "conversation_not_found" };
+
+        const msgs = await tx.$queryRaw<
+          Array<{ id: string; seq: bigint; sender_uid: string; delivered_at: Date | null }>
+        >`
+          SELECT "id", "seq", "sender_uid", "delivered_at"
+          FROM "messages"
+          WHERE "conversation_id" = ${input.conversationId}::uuid
+            AND "seq" IN (${Prisma.join(seqBigInts)})
+          ORDER BY "seq" ASC
+          FOR UPDATE
+        `;
+
+        if (msgs.length !== seqBigInts.length) {
+          return { ok: false, status: "not_found" };
+        }
+        // Wrong-owner (sender attempting to ACK their own sent message) -> uniform 404 NOT_FOUND.
+        if (msgs.some((m) => m.sender_uid === input.recipientUid)) {
+          return { ok: false, status: "not_found" };
+        }
+
+        const msgIdSql = Prisma.join(msgs.map((m) => Prisma.sql`${m.id}::uuid`));
+        const outboxRows = await tx.$queryRaw<
+          Array<{
+            id: string;
+            event_id: string;
+            conversation_id: string;
+            message_id: string;
+            recipient_uid: string;
+            status: string;
+            last_error: string | null;
+          }>
+        >`
+          SELECT "id", "event_id", "conversation_id", "message_id", "recipient_uid", "status", "last_error"
+          FROM "message_delivery_outbox"
+          WHERE "message_id" IN (${msgIdSql})
+          ORDER BY "event_id" ASC
+          FOR UPDATE
+        `;
+
+        if (outboxRows.some((o) => o.last_error === MESSAGE_OUTBOX_SUPPRESSED_ERROR)) {
+          return { ok: false, status: "conversation_not_found" };
+        }
+
+        const msgIdsToDeliver: string[] = [];
+        const outboxIdsToDeliver: string[] = [];
+        const ackedSeqs: number[] = [];
+        const alreadyDeliveredSeqs: number[] = [];
+        const deliveredMessages: Array<{ messageId: string; messageSeq: number }> = [];
+
+        for (const msg of msgs) {
+          const anyForMsg = outboxRows.filter((o) => o.message_id === msg.id);
+          const matching = anyForMsg.filter(
+            (o) =>
+              o.conversation_id === input.conversationId &&
+              o.recipient_uid === input.recipientUid,
+          );
+
+          if (msg.delivered_at === null) {
+            if (matching.length !== 1 || anyForMsg.length !== 1) {
+              throw new MessageOutboxIntegrityError(
+                `Expected exactly 1 recipient-bound outbox row for undelivered message seq=${msg.seq.toString()}`,
+              );
+            }
+            msgIdsToDeliver.push(msg.id);
+            outboxIdsToDeliver.push(matching[0]!.id);
+            ackedSeqs.push(Number(msg.seq));
+            deliveredMessages.push({ messageId: msg.id, messageSeq: Number(msg.seq) });
+          } else {
+            // Already-delivered messages may safely have 0 outbox rows (7d retention pruned).
+            alreadyDeliveredSeqs.push(Number(msg.seq));
+            if (matching.length === 1 && matching[0]!.status !== "delivered") {
+              outboxIdsToDeliver.push(matching[0]!.id);
+            }
+          }
+        }
+
+        if (msgIdsToDeliver.length > 0) {
+          await tx.message.updateMany({
+            where: { id: { in: msgIdsToDeliver }, deliveredAt: null },
+            data: { deliveredAt: input.ackedAt },
+          });
+        }
+        if (outboxIdsToDeliver.length > 0) {
+          await tx.messageDeliveryOutbox.updateMany({
+            where: { id: { in: outboxIdsToDeliver } },
+            data: {
+              status: "delivered",
+              deliveredAt: input.ackedAt,
+              lockedUntil: null,
+              leaseToken: null,
+              deliveryAttemptId: null,
+              lastError: null,
+            },
+          });
+        }
+
+        const nextContiguous = await computeNextContiguousDeliveredSeq(
+          tx,
+          input.conversationId,
+          input.recipientUid,
+          part.last_delivered_seq,
+        );
+        if (nextContiguous > part.last_delivered_seq || part.last_delivered_at === null) {
+          await tx.conversationParticipant.update({
+            where: {
+              conversationId_userUid: {
+                conversationId: input.conversationId,
+                userUid: input.recipientUid,
+              },
+            },
+            data: {
+              lastDeliveredSeq: nextContiguous,
+              lastDeliveredAt: input.ackedAt,
+            },
+          });
+        }
+
+        return {
+          ok: true,
+          conversationId: input.conversationId,
+          ackedSeqs,
+          alreadyDeliveredSeqs,
+          lastDeliveredSeq: nextContiguous,
+          deliveredMessages,
+          senderUid: msgs[0]?.sender_uid ?? null,
+          deliveredAt: input.ackedAt,
+        };
+      });
+    } catch (error) {
+      if (error instanceof MessageOutboxIntegrityError) {
+        return { ok: false, status: "integrity_error", message: error.message };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Transitions `pending` rows older than 30 days to `RECIPIENT_LONG_OFFLINE_PULL_ONLY`
+   * (never deletes them — Section 6C / Section 8).
+   */
+  async transitionLongOfflinePendingOutbox(
+    olderThan: Date,
+    now: Date,
+  ): Promise<{ transitionedCount: number }> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "message_delivery_outbox"
+      SET
+        "status" = 'failed',
+        "locked_until" = NULL,
+        "lease_token" = NULL,
+        "delivery_attempt_id" = NULL,
+        "last_error" = ${MESSAGE_OUTBOX_LONG_OFFLINE_ERROR},
+        "next_attempt_at" = ${now}
+      WHERE "status" = 'pending'
+        AND "created_at" < ${olderThan}
+        AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_SUPPRESSED_ERROR};
+    `;
+    return { transitionedCount: count };
+  }
+
+  /**
+   * Safe M13 outbox retention cleanup (Section 6C & Section 8):
+   * - Deletes `delivered` rows older than `deliveredBefore` (7d).
+   * - Transitions `pending` rows older than `longOfflineBefore` (30d) to `RECIPIENT_LONG_OFFLINE_PULL_ONLY`.
+   * - NEVER deletes `processing` rows.
+   * - NEVER deletes `failed` rows unless explicit `failedBefore` is supplied AND the row is
+   *   `SUPPRESSED_BY_BLOCK` or its message is already delivered.
+   */
+  async pruneMessageOutboxEvents(input: {
+    deliveredBefore: Date;
+    longOfflineBefore: Date;
+    now: Date;
+    failedBefore?: Date;
+  }): Promise<{
+    deletedDelivered: number;
+    transitionedLongOffline: number;
+    deletedExpiredFailed: number;
+  }> {
+    return this.prisma.$transaction(async (tx) => {
+      const del = await tx.messageDeliveryOutbox.deleteMany({
+        where: { status: "delivered", deliveredAt: { lt: input.deliveredBefore } },
+      });
+      const transitioned = await tx.$executeRaw`
+        UPDATE "message_delivery_outbox"
+        SET
+          "status" = 'failed',
+          "locked_until" = NULL,
+          "lease_token" = NULL,
+          "delivery_attempt_id" = NULL,
+          "last_error" = ${MESSAGE_OUTBOX_LONG_OFFLINE_ERROR},
+          "next_attempt_at" = ${input.now}
+        WHERE "status" = 'pending'
+          AND "created_at" < ${input.longOfflineBefore}
+          AND "last_error" IS DISTINCT FROM ${MESSAGE_OUTBOX_SUPPRESSED_ERROR};
+      `;
+      let deletedExpiredFailed = 0;
+      if (input.failedBefore) {
+        const failedDel = await tx.messageDeliveryOutbox.deleteMany({
+          where: {
+            status: "failed",
+            createdAt: { lt: input.failedBefore },
+            OR: [
+              { lastError: MESSAGE_OUTBOX_SUPPRESSED_ERROR },
+              { message: { deliveredAt: { not: null } } },
+            ],
+          },
+        });
+        deletedExpiredFailed = failedDel.count;
+      }
+      return {
+        deletedDelivered: del.count,
+        transitionedLongOffline: transitioned,
+        deletedExpiredFailed,
+      };
     });
   }
 }

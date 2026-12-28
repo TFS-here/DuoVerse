@@ -1,6 +1,7 @@
-import { HttpStatus, Inject, Injectable } from "@nestjs/common";
+import { HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import type {
   ConversationDetailDTO,
+  ConversationResyncResponseDTO,
   ConversationsInboxResponseDTO,
   ConversationSummaryDTO,
   MarkConversationReadResponseDTO,
@@ -14,12 +15,15 @@ import type {
 import { DEFAULT_AVATAR_CONFIG, RATE_LIMITER } from "../auth/auth.constants";
 import type { RateLimiter } from "../auth/auth.types";
 import { ApiException } from "../common/api-exception";
+import { MessagingRealtimeBridgeService } from "../common/messaging-realtime-bridge.service";
+import { StructuredLoggerService } from "../observability/structured-logger.service";
 import {
   decodeInboxCursor,
   decodeMessagesCursor,
   encodeMessagesCursor,
   MESSAGING_RATE_LIMITS,
   MESSAGING_REPOSITORY,
+  REDACTED_BODY_PLACEHOLDER,
 } from "./messaging.constants";
 import type {
   ConversationDetailForActor,
@@ -27,8 +31,6 @@ import type {
   MessagingPeerProfile,
   MessagingRepository,
 } from "./messaging.types";
-
-const REDACTED_BODY_PLACEHOLDER = "[Removed by moderation]";
 
 function toPeerCard(peer: MessagingPeerProfile): PlayerCardDTO {
   // Neutral PlayerCard: never exposes birthDate/age/minor status and never fabricates presence.
@@ -115,16 +117,18 @@ function toConversationDetailDto(
 }
 
 /**
- * M13.2 REST Messaging Service.
+ * M13.2 / M13.3 Messaging Service.
  * Enforces fail-closed Redis rate limits, mutual `readReceipts` privacy projection,
  * non-enumerating errors, and delegates all state transitions to `PrismaMessagingRepository`.
- * Does NOT emit Socket.IO events (M13.3).
+ * Post-commit notifications flow through `MessagingRealtimeBridgeService` (no circular DI).
  */
 @Injectable()
 export class MessagingService {
   constructor(
     @Inject(MESSAGING_REPOSITORY) private readonly repo: MessagingRepository,
     @Inject(RATE_LIMITER) private readonly rateLimiter: RateLimiter,
+    @Optional() private readonly realtimeBridge?: MessagingRealtimeBridgeService,
+    @Optional() private readonly logger?: StructuredLoggerService,
   ) {}
 
   private async enforceLimit(
@@ -399,14 +403,25 @@ export class MessagingService {
     const peerLastReadSeq = detail ? detail.peerParticipant.lastReadSeq : 0n;
     const actorLastReadSeq = detail ? detail.actorParticipant.lastReadSeq : 0n;
 
+    const messageDto = toMessageDto(
+      res.message,
+      actorUid,
+      peerLastReadSeq,
+      actorLastReadSeq,
+      mutualReadReceipts,
+    );
+    if (this.realtimeBridge && detail) {
+      this.realtimeBridge.notifyMessageCommitted({
+        conversationId,
+        senderUid: actorUid,
+        recipientUid: detail.peer.uid,
+        message: messageDto,
+        idempotentReplay: res.idempotentReplay,
+      });
+    }
+
     return {
-      message: toMessageDto(
-        res.message,
-        actorUid,
-        peerLastReadSeq,
-        actorLastReadSeq,
-        mutualReadReceipts,
-      ),
+      message: messageDto,
       idempotentReplay: res.idempotentReplay,
     };
   }
@@ -422,11 +437,12 @@ export class MessagingService {
       MESSAGING_RATE_LIMITS.read.limit,
       MESSAGING_RATE_LIMITS.read.windowSeconds,
     );
+    const readAt = new Date();
     const res = await this.repo.markConversationRead(
       conversationId,
       actorUid,
       lastReadMessageId,
-      new Date(),
+      readAt,
     );
     if (!res.ok) {
       if (res.reason === "message_not_found") {
@@ -439,12 +455,168 @@ export class MessagingService {
       this.notFoundConversation();
     }
     const totalUnread = await this.repo.countVisibleUnreadMessages(actorUid);
+    if (this.realtimeBridge) {
+      const detail = await this.repo.getConversationDetailForActor(conversationId, actorUid);
+      if (detail) {
+        this.realtimeBridge.notifyConversationRead({
+          conversationId,
+          readerUid: actorUid,
+          peerUid: detail.peer.uid,
+          lastReadSeq: Number(res.lastReadSeq),
+          unreadCount: res.unreadCount,
+          totalUnread,
+          readAtIso: readAt.toISOString(),
+          mutualReadReceipts: detail.actorReadReceipts && detail.peerReadReceipts,
+        });
+      }
+    }
     return {
       conversationId,
       lastReadMessageId,
       lastReadSeq: Number(res.lastReadSeq),
       unreadCount: res.unreadCount,
       totalUnread,
+    };
+  }
+
+  async resyncConversation(
+    actorUid: string,
+    conversationId: string,
+    afterSeq: number,
+    limit = 50,
+  ): Promise<ConversationResyncResponseDTO> {
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+    const [detail, list] = await Promise.all([
+      this.repo.getConversationDetailForActor(conversationId, actorUid),
+      this.repo.listMessagesForActor(conversationId, actorUid, {
+        afterSeq: BigInt(Math.max(0, Math.floor(afterSeq))),
+        limit: safeLimit,
+      }),
+    ]);
+    if (!detail || !list) {
+      this.notFoundConversation();
+    }
+    const mutualReadReceipts = detail.actorReadReceipts && detail.peerReadReceipts;
+    return {
+      conversationId,
+      messages: list.items.map((m) =>
+        toMessageDto(m, actorUid, list.peerLastReadSeq, list.actorLastReadSeq, mutualReadReceipts),
+      ),
+      hasMore: list.nextCursorSeq !== null,
+      lastReadSeq: Number(detail.actorParticipant.lastReadSeq),
+      lastDeliveredSeq: Number(detail.actorParticipant.lastDeliveredSeq),
+      peerLastDeliveredSeq: Number(detail.peerParticipant.lastDeliveredSeq),
+      ...(mutualReadReceipts ? { peerLastReadSeq: Number(detail.peerParticipant.lastReadSeq) } : {}),
+      readOnly: detail.readOnly,
+    };
+  }
+
+  async acknowledgeDeliveryByClient(
+    recipientUid: string,
+    eventId: string,
+    deliveryAttemptId: string,
+    ackedAt = new Date(),
+  ) {
+    if (!this.repo.acknowledgeMessageDeliveryByClient) {
+      throw new ApiException({
+        status: HttpStatus.INTERNAL_SERVER_ERROR,
+        code: "INTERNAL_ERROR",
+        message: "Delivery acknowledgement unavailable.",
+      });
+    }
+    const res = await this.repo.acknowledgeMessageDeliveryByClient({
+      eventId,
+      recipientUid,
+      deliveryAttemptId,
+      ackedAt,
+    });
+    if (!res.ok) {
+      if (res.status === "conversation_not_found") {
+        this.notFoundConversation();
+      }
+      if (res.status === "not_found") {
+        throw new ApiException({
+          status: HttpStatus.NOT_FOUND,
+          code: "NOT_FOUND",
+          message: "Event not found.",
+        });
+      }
+      throw new ApiException({
+        status: HttpStatus.CONFLICT,
+        code: "VERSION_CONFLICT",
+        message: "Delivery attempt is stale or expired.",
+      });
+    }
+    return res;
+  }
+
+  async acknowledgeDeliveryBatch(
+    recipientUid: string,
+    conversationId: string,
+    messageSeqs: number[],
+    ackedAt = new Date(),
+  ) {
+    if (!this.repo.acknowledgeMessageDeliveryBatch) {
+      throw new ApiException({
+        status: HttpStatus.INTERNAL_SERVER_ERROR,
+        code: "INTERNAL_ERROR",
+        message: "Batch delivery acknowledgement unavailable.",
+      });
+    }
+    const res = await this.repo.acknowledgeMessageDeliveryBatch({
+      conversationId,
+      recipientUid,
+      messageSeqs,
+      ackedAt,
+    });
+    if (!res.ok) {
+      if (res.status === "conversation_not_found") {
+        this.notFoundConversation();
+      }
+      if (res.status === "not_found") {
+        throw new ApiException({
+          status: HttpStatus.NOT_FOUND,
+          code: "NOT_FOUND",
+          message: "One or more messages were not found.",
+        });
+      }
+      this.logger?.error("message_outbox_integrity_violation", {
+        conversationId,
+        recipientUid,
+        detail: res.message ?? "Missing or duplicate outbox row for undelivered message",
+      });
+      throw new ApiException({
+        status: HttpStatus.INTERNAL_SERVER_ERROR,
+        code: "INTERNAL_ERROR",
+        message: "Unable to process delivery acknowledgement.",
+      });
+    }
+    return res;
+  }
+
+  async getConversationUpdatedSnapshot(conversationId: string, viewerUid: string) {
+    const [detail, totalUnread] = await Promise.all([
+      this.repo.getConversationDetailForActor(conversationId, viewerUid),
+      this.repo.countVisibleUnreadMessages(viewerUid),
+    ]);
+    if (!detail) return null;
+    const mutualReadReceipts = detail.actorReadReceipts && detail.peerReadReceipts;
+    return {
+      conversationId,
+      lastMessage: detail.lastMessage
+        ? toMessageDto(
+            detail.lastMessage,
+            viewerUid,
+            detail.peerParticipant.lastReadSeq,
+            detail.actorParticipant.lastReadSeq,
+            mutualReadReceipts,
+          )
+        : null,
+      lastSeq: Number(detail.conversation.lastSeq),
+      unreadCount: detail.actorParticipant.unreadCount,
+      totalUnread,
+      readOnly: detail.readOnly,
+      updatedAtIso: detail.conversation.updatedAt.toISOString(),
     };
   }
 

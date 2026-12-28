@@ -1,4 +1,4 @@
-import { HttpStatus, Inject, Injectable } from "@nestjs/common";
+import { HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import type {
   DuoOverviewDTO,
   DuoRequestDTO,
@@ -15,6 +15,7 @@ import type {
 import { DEFAULT_AVATAR_CONFIG, RATE_LIMITER } from "../auth/auth.constants";
 import type { RateLimiter } from "../auth/auth.types";
 import { ApiException } from "../common/api-exception";
+import { MessagingRealtimeBridgeService } from "../common/messaging-realtime-bridge.service";
 import {
   assertMinorPrivacyUpdateAllowed,
   resolveEffectivePrivacy,
@@ -81,6 +82,7 @@ export class SocialService {
   constructor(
     @Inject(SOCIAL_REPOSITORY) private readonly repo: SocialRepository,
     @Inject(RATE_LIMITER) private readonly rateLimiter: RateLimiter,
+    @Optional() private readonly realtimeBridge?: MessagingRealtimeBridgeService,
   ) {}
 
   private async enforceLimit(bucket: string, key: string, limit: number, windowSeconds: number) {
@@ -811,6 +813,16 @@ export class SocialService {
         message: "This player is already blocked.",
       });
     }
+    if (this.realtimeBridge && this.repo.findConversationIdForPair) {
+      const convId = await this.repo.findConversationIdForPair(actorUid, targetUid);
+      if (convId) {
+        this.realtimeBridge.notifyConversationRemoved({
+          conversationId: convId,
+          participantUids: [actorUid, targetUid],
+          removedAtIso: now.toISOString(),
+        });
+      }
+    }
     return { uid: targetUid, blocked: true as const };
   }
 
@@ -886,6 +898,16 @@ export class SocialService {
         message: "You already reported this player recently.",
         retryAfterSeconds: Math.ceil(REPORT_DEDUPE_WINDOW_MS / 1_000),
       });
+    }
+    if (input.alsoBlock && this.realtimeBridge && this.repo.findConversationIdForPair) {
+      const convId = await this.repo.findConversationIdForPair(actorUid, input.targetUid);
+      if (convId) {
+        this.realtimeBridge.notifyConversationRemoved({
+          conversationId: convId,
+          participantUids: [actorUid, input.targetUid],
+          removedAtIso: now.toISOString(),
+        });
+      }
     }
     return toMyReportDto(res.report);
   }

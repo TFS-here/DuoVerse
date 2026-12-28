@@ -183,6 +183,7 @@ export interface SocialRepository {
     now: Date,
     cooldownUntil: Date,
   ): Promise<boolean>;
+  findConversationIdForPair?(uidA: string, uidB: string): Promise<string | null>;
   deleteBlock(blockerUid: string, blockedUid: string): Promise<boolean>;
 
   areFriends(uidA: string, uidB: string): Promise<boolean>;

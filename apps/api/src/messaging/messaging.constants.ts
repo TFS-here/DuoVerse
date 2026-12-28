@@ -8,6 +8,19 @@ export const MESSAGING_REPOSITORY = Symbol("MESSAGING_REPOSITORY");
 export const MESSAGE_OUTBOX_EVENT_PREFIX = "msg-new:" as const;
 
 export const PERMANENT_MUTE_UTC = new Date("2099-12-31T23:59:59.999Z");
+export const REDACTED_BODY_PLACEHOLDER = "[Removed by moderation]" as const;
+
+export const MESSAGE_OUTBOX_POLL_INTERVAL_MS = 1_000;
+export const MESSAGE_OUTBOX_LEASE_MS = 15_000;
+export const MESSAGE_OUTBOX_MAX_ATTEMPTS = 12;
+export const MESSAGE_OUTBOX_OFFLINE_RETRY_MS = 60_000;
+export const MESSAGE_OUTBOX_DELIVERED_RETENTION_DAYS = 7;
+export const MESSAGE_OUTBOX_LONG_OFFLINE_DAYS = 30;
+export const MESSAGE_OUTBOX_SUPPRESSED_ERROR = "SUPPRESSED_BY_BLOCK" as const;
+export const MESSAGE_OUTBOX_EXHAUSTED_ERROR = "ACK_TIMEOUT_EXHAUSTED" as const;
+export const MESSAGE_OUTBOX_LONG_OFFLINE_ERROR = "RECIPIENT_LONG_OFFLINE_PULL_ONLY" as const;
+export const MESSAGE_OUTBOX_OFFLINE_ERROR = "RECIPIENT_OFFLINE" as const;
+export const MESSAGE_OUTBOX_SUSPENDED_ERROR = "RECIPIENT_SUSPENDED" as const;
 
 /** Per `docs/m13-messaging-api-contracts.md` Section 3 (enforced via fail-closed Redis limiter). */
 export const MESSAGING_RATE_LIMITS = {

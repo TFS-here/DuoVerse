@@ -2,6 +2,11 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { AvatarConfigDTO } from "@duoverse/contracts";
 import { getAdultBirthDateCutoffUtc, isMinorUtc } from "../auth/crypto.util";
+import {
+  lockUidPair,
+  txIsBlockedEitherWay,
+  txSuppressPendingOutboxForPair,
+} from "../common/pair-locks";
 import { PrismaService } from "../database/prisma.service";
 import { encodeCursor, type KeysetCursor, orderUidPair } from "./social.constants";
 import type {
@@ -55,35 +60,7 @@ function mapUser(row: {
   };
 }
 
-/**
- * Acquires deterministic PostgreSQL transaction-scoped advisory locks in canonical ascending
- * UID order so concurrent block/unfriend/accept/duo/messaging calls between the same pair
- * serialize safely (global L1 lock shared across M11 & M13).
- */
-export async function lockUidPair(tx: TxClient, uidA: string, uidB: string): Promise<void> {
-  const [low, high] = orderUidPair(uidA, uidB);
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`social:${low}`}, 0))`;
-  if (high !== low) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`social:${high}`}, 0))`;
-  }
-}
-
-export async function txIsBlockedEitherWay(
-  tx: TxClient,
-  uidA: string,
-  uidB: string,
-): Promise<boolean> {
-  const hit = await tx.blockRelationship.findFirst({
-    where: {
-      OR: [
-        { blockerUid: uidA, blockedUid: uidB },
-        { blockerUid: uidB, blockedUid: uidA },
-      ],
-    },
-    select: { id: true },
-  });
-  return hit !== null;
-}
+export { lockUidPair, txIsBlockedEitherWay };
 
 @Injectable()
 export class PrismaSocialRepository implements SocialRepository {
@@ -244,7 +221,20 @@ export class PrismaSocialRepository implements SocialRepository {
         ],
       },
     });
+    // Authoritative M13 Section 4 Op #6 (L1 already held -> L2 -> L3 -> L4):
+    // Transactionally suppress pending/processing/failed message delivery outbox rows
+    // and clear lease_token, delivery_attempt_id, and locked_until atomically.
+    await txSuppressPendingOutboxForPair(tx, low, high, now);
     return true;
+  }
+
+  async findConversationIdForPair(uidA: string, uidB: string): Promise<string | null> {
+    const [low, high] = orderUidPair(uidA, uidB);
+    const conv = await this.prisma.conversation.findUnique({
+      where: { userLowUid_userHighUid: { userLowUid: low, userHighUid: high } },
+      select: { id: true },
+    });
+    return conv?.id ?? null;
   }
 
   async createBlockAndCleanup(

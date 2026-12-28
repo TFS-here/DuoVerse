@@ -1,4 +1,8 @@
-import type { AvatarConfigDTO, MessageKind } from "@duoverse/contracts";
+import type {
+  AvatarConfigDTO,
+  MessageKind,
+  MessageNewDeliveryEnvelopeDTO,
+} from "@duoverse/contracts";
 import type { InboxCursor } from "./messaging.constants";
 
 export interface ConversationRecord {
@@ -164,6 +168,56 @@ export interface MessagesListForActor {
   peerReadReceipts: boolean;
 }
 
+export interface AuthorizeAndEmitMessageOutboxInput {
+  item: MessageOutboxRecord;
+  now: Date;
+  maxAttempts: number;
+  /** Purely synchronous, non-blocking enqueue (e.g. `server.to(...).emit(...)`). */
+  emitSync: (envelope: MessageNewDeliveryEnvelopeDTO) => void;
+  onPgLockEvent?: (metric: "pg_deadlock_total" | "pg_serialization_conflict_total" | "pg_lock_timeout_total") => void;
+}
+
+export type AuthorizeAndEmitMessageOutboxResult =
+  | { outcome: "emitted" }
+  | { outcome: "suppressed_by_block" }
+  | { outcome: "deferred_suspended" }
+  | { outcome: "skipped_stale_lease" }
+  | { outcome: "emit_error_retried"; terminal: boolean; errorName: string }
+  | { outcome: "lock_timeout_deferred" };
+
+export type MessageClientAckResult =
+  | {
+      ok: true;
+      status: "delivered" | "already_delivered";
+      conversationId: string;
+      messageId: string;
+      messageSeq: bigint;
+      senderUid: string;
+      lastDeliveredSeq: bigint;
+      deliveredAt: Date;
+    }
+  | {
+      ok: false;
+      status: "not_found" | "conversation_not_found" | "stale_attempt";
+    };
+
+export type MessageBatchAckResult =
+  | {
+      ok: true;
+      conversationId: string;
+      ackedSeqs: number[];
+      alreadyDeliveredSeqs: number[];
+      lastDeliveredSeq: bigint;
+      deliveredMessages: Array<{ messageId: string; messageSeq: number }>;
+      senderUid: string | null;
+      deliveredAt: Date;
+    }
+  | {
+      ok: false;
+      status: "not_found" | "conversation_not_found" | "integrity_error";
+      message?: string;
+    };
+
 export interface MessagingRepository {
   openConversation(actorUid: string, peerUid: string, now: Date): Promise<OpenConversationResult>;
   getConversationForActor(
@@ -209,4 +263,56 @@ export interface MessagingRepository {
     uidB: string,
     now: Date,
   ): Promise<{ suppressedCount: number }>;
+
+  // M13.3 durable outbox & ACK methods (optional on legacy mock implementations)
+  claimDueMessageOutboxEvents?(
+    now: Date,
+    limit: number,
+    leaseMs: number,
+    maxAttempts: number,
+  ): Promise<MessageOutboxRecord[]>;
+  claimPendingMessageOutboxForRecipient?(
+    recipientUid: string,
+    now: Date,
+    limit: number,
+    leaseMs: number,
+    maxAttempts: number,
+  ): Promise<MessageOutboxRecord[]>;
+  markMessageOutboxRetry?(
+    eventId: string,
+    errorCode: string,
+    nextAttemptAt: Date,
+    terminal: boolean,
+    leaseToken: string,
+    refundAttempt?: boolean,
+  ): Promise<boolean>;
+  authorizeAndEmitMessageOutbox?(
+    input: AuthorizeAndEmitMessageOutboxInput,
+  ): Promise<AuthorizeAndEmitMessageOutboxResult>;
+  acknowledgeMessageDeliveryByClient?(input: {
+    eventId: string;
+    recipientUid: string;
+    deliveryAttemptId: string;
+    ackedAt: Date;
+  }): Promise<MessageClientAckResult>;
+  acknowledgeMessageDeliveryBatch?(input: {
+    conversationId: string;
+    recipientUid: string;
+    messageSeqs: number[];
+    ackedAt: Date;
+  }): Promise<MessageBatchAckResult>;
+  transitionLongOfflinePendingOutbox?(
+    olderThan: Date,
+    now: Date,
+  ): Promise<{ transitionedCount: number }>;
+  pruneMessageOutboxEvents?(input: {
+    deliveredBefore: Date;
+    longOfflineBefore: Date;
+    now: Date;
+    failedBefore?: Date;
+  }): Promise<{
+    deletedDelivered: number;
+    transitionedLongOffline: number;
+    deletedExpiredFailed: number;
+  }>;
 }
