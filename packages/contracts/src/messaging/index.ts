@@ -14,6 +14,7 @@ import { countGraphemeClusters, PlayerCardSchema } from "../profiles/index.ts";
  * Decision 4: 1..500 graphemes, <= 2,000 Unicode code points, <= 8,000 UTF-8 bytes.
  */
 
+export const MESSAGE_RAW_MAX_UTF16_LENGTH = 8192 as const;
 export const MESSAGE_MAX_GRAPHEMES = 500 as const;
 export const MESSAGE_MAX_CODE_POINTS = 2000 as const;
 export const MESSAGE_MAX_UTF8_BYTES = 8000 as const;
@@ -31,39 +32,86 @@ export function countUtf8Bytes(text: string): number {
   return utf8Encoder.encode(text).byteLength;
 }
 
+/**
+ * Canonical normalization & sanitization shared by `@duoverse/contracts` and `apps/api`.
+ * Preserves Bangla ZWNJ (U+200C), emoji ZWJ (U+200D), and legitimate combining marks.
+ * Strips C0/C1 control characters (except `\n`, normalizing `\t` to space) and unsafe
+ * bidi directional override/isolate/mark characters.
+ */
+export function normalizeAndSanitizeMessageBody(raw: string): string {
+  return raw
+    .normalize("NFKC")
+    .replace(/\r\n?/g, "\n")
+    .replace(/\t/g, " ")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "")
+    .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")
+    .trim();
+}
+
+export type MessageBodyValidationErrorReason =
+  | "too_large_raw"
+  | "empty"
+  | "too_many_graphemes"
+  | "too_many_code_points"
+  | "too_many_bytes";
+
+export type MessageBodyValidationResult =
+  | { ok: true; value: string }
+  | { ok: false; reason: MessageBodyValidationErrorReason; message: string };
+
+/**
+ * Single canonical Decision 4 validation pipeline shared by Zod contracts and persistence.
+ * Enforces an O(1) raw UTF-16 cap BEFORE calling `.normalize("NFKC")`, then sanitizes
+ * and validates all three final bounds on the resulting string.
+ */
+export function validateMessageBody(raw: string): MessageBodyValidationResult {
+  if (raw.length > MESSAGE_RAW_MAX_UTF16_LENGTH) {
+    return {
+      ok: false,
+      reason: "too_large_raw",
+      message: "Message payload exceeds maximum raw length.",
+    };
+  }
+  const value = normalizeAndSanitizeMessageBody(raw);
+  const graphemes = countGraphemeClusters(value);
+  if (graphemes < 1) {
+    return { ok: false, reason: "empty", message: "Message cannot be empty." };
+  }
+  if (graphemes > MESSAGE_MAX_GRAPHEMES) {
+    return {
+      ok: false,
+      reason: "too_many_graphemes",
+      message: `Keep messages to ${MESSAGE_MAX_GRAPHEMES} characters or fewer.`,
+    };
+  }
+  if (countUnicodeCodePoints(value) > MESSAGE_MAX_CODE_POINTS) {
+    return {
+      ok: false,
+      reason: "too_many_code_points",
+      message: "Message contains too many Unicode code points.",
+    };
+  }
+  if (countUtf8Bytes(value) > MESSAGE_MAX_UTF8_BYTES) {
+    return {
+      ok: false,
+      reason: "too_many_bytes",
+      message: "Message exceeds maximum encoded byte length.",
+    };
+  }
+  return { ok: true, value };
+}
+
 export const MessageKindSchema = z.enum(["text"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
-export const MessageBodySchema = z
-  .string()
-  .transform((v) => v.normalize("NFKC").trim())
-  .superRefine((v, ctx) => {
-    const graphemes = countGraphemeClusters(v);
-    if (graphemes < 1) {
-      ctx.addIssue({ code: "custom", message: "Message cannot be empty." });
-      return;
-    }
-    if (graphemes > MESSAGE_MAX_GRAPHEMES) {
-      ctx.addIssue({
-        code: "custom",
-        message: `Keep messages to ${MESSAGE_MAX_GRAPHEMES} characters or fewer.`,
-      });
-      return;
-    }
-    if (countUnicodeCodePoints(v) > MESSAGE_MAX_CODE_POINTS) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Message contains too many Unicode code points.",
-      });
-      return;
-    }
-    if (countUtf8Bytes(v) > MESSAGE_MAX_UTF8_BYTES) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Message exceeds maximum encoded byte length.",
-      });
-    }
-  });
+export const MessageBodySchema = z.string().transform((raw, ctx) => {
+  const result = validateMessageBody(raw);
+  if (!result.ok) {
+    ctx.addIssue({ code: "custom", message: result.message });
+    return z.NEVER;
+  }
+  return result.value;
+});
 
 export const MessageSchema = z.object({
   id: NonEmptyIdSchema,

@@ -21,10 +21,12 @@ import {
   buildInitialPrivacySettings,
   resolveEffectivePrivacy,
 } from "../social/privacy-policy";
+import { MessageBodySchema } from "@duoverse/contracts";
 import {
   buildMessageOutboxEventId,
   isValidMessageBodyBounds,
   sanitizeMessageBody,
+  validateMessageBodyForPersistence,
 } from "./messaging.constants";
 
 function makeScopeCtx(
@@ -69,6 +71,25 @@ test("M13.1 sanitizeMessageBody strips control/bidi chars while keeping Bangla Z
   assert.equal(isValidMessageBodyBounds("a".repeat(501)), false);
   assert.equal(isValidMessageBodyBounds("ক্ষ্ম".repeat(401)), false); // > 2,000 code points
   assert.equal(buildMessageOutboxEventId("m1", "DV-ALCE-2345"), "msg-new:m1:DV-ALCE-2345");
+
+  // Exact parity between MessageBodySchema (contract) and persistence validator
+  const parityCases = [
+    "\uFDFA".repeat(120),
+    "\uFB01".repeat(500),
+    "\u202E\u2066",
+    `${"\u202E".repeat(600)}hi`,
+    "a".repeat(20_000),
+    `${"\u202E".repeat(10_000)}hi`,
+    "\u202Eহ্যালো\u200C ক্ষ্ম 👨\u200D👩\u200D👧\u200D👦 English\u2069",
+  ];
+  for (const input of parityCases) {
+    const zRes = MessageBodySchema.safeParse(input);
+    const pRes = validateMessageBodyForPersistence(input);
+    assert.equal(zRes.success, pRes.ok);
+    if (zRes.success && pRes.ok) {
+      assert.equal(zRes.data, pRes.value);
+    }
+  }
 });
 
 test("M13.1 UTC minor privacy defaults, dynamic 18th birthday transition, and 403 PRIVACY_POLICY_RESTRICTED", () => {
