@@ -361,9 +361,8 @@ export class PrismaSocialRepository implements SocialRepository {
   async createFriendRequest(
     senderUid: string,
     recipientUid: string,
-    _now: Date,
+    now: Date,
   ): Promise<CreateFriendRequestResult> {
-    void _now;
     try {
       return await this.prisma.$transaction(async (tx) => {
         // Acquire canonical pair lock BEFORE reading mutable relationship state.
