@@ -4,8 +4,12 @@ import { io, type Socket } from "socket.io-client";
 import {
   CONTRACT_VERSION,
   MatchEndedAckSchema,
+  MessageDeliveredAckBatchSchema,
+  MessageDeliveredAckSchema,
   REALTIME_NAMESPACE,
   type MatchEndedAckDTO,
+  type MessageDeliveredAckBatchDTO,
+  type MessageDeliveredAckDTO,
   type SocketAck,
 } from "@duoverse/contracts";
 import { env, isMockMode } from "@/lib/env";
@@ -33,6 +37,10 @@ export interface SocketClientAdapter {
   ): Promise<SocketAck<TResult>>;
   /** Sends a validated `match:ended_ack` receipt strictly containing `{ eventId, deliveryAttemptId }`. */
   sendMatchEndedAck(ack: MatchEndedAckDTO): void;
+  /** Sends a validated `message:delivered_ack` strictly containing `{ eventId, deliveryAttemptId }`. */
+  sendMessageDeliveredAck(ack: MessageDeliveredAckDTO): void;
+  /** Sends a validated `message:delivered_ack_batch` (max 50 seqs per chunk). */
+  sendMessageDeliveredAckBatch(payload: MessageDeliveredAckBatchDTO): Promise<SocketAck<unknown>>;
   onStatusChange(listener: (status: SocketConnectionStatus) => void): () => void;
 }
 
@@ -68,6 +76,19 @@ export function createMockSocketAdapter(): SocketClientAdapter {
     },
     sendMatchEndedAck() {
       // Intentionally no-op in mock mode.
+    },
+    sendMessageDeliveredAck() {
+      // Intentionally no-op in mock mode.
+    },
+    async sendMessageDeliveredAckBatch() {
+      return {
+        ok: false,
+        error: {
+          code: "MOCK_MODE_ACTIVE",
+          message: "Realtime Socket.IO is disabled while NEXT_PUBLIC_API_MODE=mock.",
+          requestId: "mock",
+        },
+      };
     },
     onStatusChange() {
       return () => {};
@@ -170,6 +191,55 @@ function createLiveSocketAdapter(): SocketClientAdapter {
       const parsed = MatchEndedAckSchema.safeParse(ack);
       if (!parsed.success || !socket?.connected) return;
       socket.emit("match:ended_ack", parsed.data);
+    },
+    sendMessageDeliveredAck(ack: MessageDeliveredAckDTO) {
+      const parsed = MessageDeliveredAckSchema.safeParse(ack);
+      if (!parsed.success || !socket?.connected) return;
+      socket.emit("message:delivered_ack", parsed.data);
+    },
+    async sendMessageDeliveredAckBatch(payload: MessageDeliveredAckBatchDTO) {
+      const parsed = MessageDeliveredAckBatchSchema.safeParse(payload);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Invalid delivery ACK batch payload.",
+            requestId: "client",
+          },
+        };
+      }
+      if (!socket?.connected) {
+        return {
+          ok: false,
+          error: {
+            code: "OFFLINE",
+            message: "Socket is not connected.",
+            requestId: "client",
+          },
+        };
+      }
+      return new Promise((resolve) => {
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          resolve({
+            ok: false,
+            error: {
+              code: "INTERNAL_ERROR",
+              message: "Delivery ACK batch timed out.",
+              requestId: "timeout",
+            },
+          });
+        }, 8_000);
+        socket!.emit("message:delivered_ack_batch", parsed.data, (ack: SocketAck<unknown>) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(ack);
+        });
+      });
     },
     onStatusChange(listener) {
       statusListeners.add(listener);
