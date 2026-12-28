@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Ban, Flag, Gamepad2, MessageSquare, UserMinus, User } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
@@ -12,6 +13,9 @@ import { SectionHeader } from "@/components/shared/section-header";
 import { Button } from "@/components/ui/button";
 import { FriendsSubnav } from "@/features/social/components/friends-subnav";
 import { InviteFriendDialog } from "@/features/social/components/invite-friend-dialog";
+import { useOpenConversationMutation } from "@/features/messaging/hooks/use-messaging-queries";
+import { formatPresenceLabel, mapMessagingError } from "@/features/messaging/messaging-logic";
+import { DuoVerseApiError } from "@/lib/api/client";
 import { GAME_REGISTRY } from "@/games/registry";
 import { ROUTES } from "@/lib/constants/routes";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
@@ -23,6 +27,8 @@ import { useToastStore } from "@/stores/use-toast-store";
 import type { GameId, PlayerCard } from "@/types";
 
 export function FriendsListView() {
+  const router = useRouter();
+  const openConversation = useOpenConversationMutation();
   const directory = useSocialStore((s) => s.directory);
   const relationships = useSocialStore((s) => s.relationships);
   const duoStreakDays = useSocialStore((s) => s.duoStreakDays);
@@ -92,7 +98,11 @@ export function FriendsListView() {
           >
             <Avatar
               avatar={person.avatar}
-              label={`${person.nickname} (${person.presence ?? "unknown"})`}
+              label={
+                person.presence
+                  ? `${person.nickname} (${formatPresenceLabel(person.presence)})`
+                  : person.nickname
+              }
               size={isDuo ? 56 : 40}
               presence={person.presence}
             />
@@ -146,7 +156,19 @@ export function FriendsListView() {
               size="sm"
               variant="ghost"
               aria-label={`Message ${person.nickname}`}
-              onClick={() => pushToast("1:1 messaging arrives in Milestone 8 (mock preview)", "info")}
+              loading={openConversation.isPending}
+              onClick={async () => {
+                try {
+                  const detail = await openConversation.mutateAsync(person.uid);
+                  router.push(ROUTES.conversation(detail.id));
+                } catch (err) {
+                  const mapped =
+                    err instanceof DuoVerseApiError
+                      ? mapMessagingError(err.details)
+                      : mapMessagingError({});
+                  pushToast(mapped.message, "error");
+                }
+              }}
             >
               <MessageSquare className="h-4 w-4" aria-hidden="true" />
             </Button>

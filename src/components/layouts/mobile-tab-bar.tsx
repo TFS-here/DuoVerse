@@ -48,7 +48,7 @@ export function MobileTabBar({ badges, hidden = false }: MobileTabBarProps) {
             <span>{item.mobileLabel ?? item.label}</span>
             {badge > 0 && (
               <span
-                aria-hidden="true"
+                aria-label={`${badge} unread`}
                 className="absolute right-[calc(50%-22px)] top-1 min-w-[18px] rounded-[9px] bg-primary px-1 text-center text-[12px] font-bold leading-[18px] text-text-on-accent"
               >
                 {badge > 99 ? "99+" : badge}

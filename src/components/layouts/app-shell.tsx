@@ -9,6 +9,7 @@ import { TopBar } from "@/components/layouts/top-bar";
 import { ROUTES_WITHOUT_FRIENDS_PANEL } from "@/lib/constants/routes";
 import { useIsVirtualKeyboardOpen } from "@/lib/hooks/use-visual-viewport";
 import { useHomeDashboard } from "@/features/home/hooks/use-home-dashboard";
+import { useUnreadMessagesQuery } from "@/features/messaging/hooks/use-messaging-queries";
 import { useRealtimeSession } from "@/features/realtime/hooks/use-realtime-session";
 import { isMockMode } from "@/lib/env";
 import { MOCK_BANGLA_NAME_OVERRIDES, MOCK_ME_RETURNING, MOCK_PARTY_MEMBERS_RETURNING } from "@/mocks/fixtures/home";
@@ -80,6 +81,7 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
   const seededRef = useRef(false);
 
   const { data } = useHomeDashboard();
+  const unreadMessagesQuery = useUnreadMessagesQuery(previewMode !== "new");
   // Opens single /realtime Socket.IO session only when NEXT_PUBLIC_API_MODE=http.
   useRealtimeSession(!isMockMode);
 
@@ -130,7 +132,7 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
 
   const badges = {
     friends: pendingFriendRequestCount,
-    chat: data?.unreadMessageCount ?? 0,
+    chat: isNewPreview ? 0 : (unreadMessagesQuery.data?.totalUnread ?? data?.unreadMessageCount ?? 0),
   };
 
   const handleInvite = (friend: FriendSummary) => {

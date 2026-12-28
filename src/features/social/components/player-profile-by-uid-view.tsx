@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowLeft, Ban, Flag, Gamepad2, HeartHandshake, Lock, MessageSquare, UserMinus } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
@@ -12,6 +13,9 @@ import { StatusView } from "@/components/shared/status-view";
 import { Button } from "@/components/ui/button";
 import { canViewProfileBioAndStats } from "@/features/social/relationship";
 import { InviteFriendDialog } from "@/features/social/components/invite-friend-dialog";
+import { useOpenConversationMutation } from "@/features/messaging/hooks/use-messaging-queries";
+import { mapMessagingError } from "@/features/messaging/messaging-logic";
+import { DuoVerseApiError } from "@/lib/api/client";
 import { GAME_REGISTRY } from "@/games/registry";
 import { ROUTES } from "@/lib/constants/routes";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
@@ -27,6 +31,8 @@ interface PlayerProfileByUidViewProps {
 }
 
 export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
+  const router = useRouter();
+  const openConversation = useOpenConversationMutation();
   const normalizedUid = decodeURIComponent(uid).toUpperCase();
   const selfUid = useMockAccountStore((s) => s.uid);
 
@@ -214,7 +220,19 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
               </Button>
               <Button
                 variant="secondary"
-                onClick={() => pushToast("1:1 messaging arrives in Milestone 8 (mock preview)", "info")}
+                loading={openConversation.isPending}
+                onClick={async () => {
+                  try {
+                    const detail = await openConversation.mutateAsync(profile.uid);
+                    router.push(ROUTES.conversation(detail.id));
+                  } catch (err) {
+                    const mapped =
+                      err instanceof DuoVerseApiError
+                        ? mapMessagingError(err.details)
+                        : mapMessagingError({});
+                    pushToast(mapped.message, "error");
+                  }
+                }}
               >
                 <MessageSquare className="h-4 w-4" aria-hidden="true" />
                 Message

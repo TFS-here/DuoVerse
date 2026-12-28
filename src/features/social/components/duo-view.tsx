@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Flame, Gamepad2, HeartHandshake, Swords, User } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Flame, Gamepad2, HeartHandshake, MessageSquare, Swords, User } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { MockNotice } from "@/components/shared/mock-notice";
@@ -10,6 +11,9 @@ import { SectionHeader } from "@/components/shared/section-header";
 import { Button } from "@/components/ui/button";
 import { FriendsSubnav } from "@/features/social/components/friends-subnav";
 import { InviteFriendDialog } from "@/features/social/components/invite-friend-dialog";
+import { useOpenConversationMutation } from "@/features/messaging/hooks/use-messaging-queries";
+import { mapMessagingError } from "@/features/messaging/messaging-logic";
+import { DuoVerseApiError } from "@/lib/api/client";
 import { GAME_REGISTRY } from "@/games/registry";
 import { ROUTES } from "@/lib/constants/routes";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
@@ -34,6 +38,8 @@ const MOCK_HEAD_TO_HEAD: MockHeadToHeadRow[] = [
 ];
 
 export function DuoView() {
+  const router = useRouter();
+  const openConversation = useOpenConversationMutation();
   const myNickname = useMockAccountStore((s) => s.nickname);
   const myAvatar = useMockAccountStore((s) => s.avatar);
   const myUid = useMockAccountStore((s) => s.uid);
@@ -161,6 +167,25 @@ export function DuoView() {
                 >
                   <Gamepad2 className="h-4 w-4" aria-hidden="true" />
                   Invite to play
+                </Button>
+                <Button
+                  variant="secondary"
+                  loading={openConversation.isPending}
+                  onClick={async () => {
+                    try {
+                      const detail = await openConversation.mutateAsync(activeDuoProfile.uid);
+                      router.push(ROUTES.conversation(detail.id));
+                    } catch (err) {
+                      const mapped =
+                        err instanceof DuoVerseApiError
+                          ? mapMessagingError(err.details)
+                          : mapMessagingError({});
+                      pushToast(mapped.message, "error");
+                    }
+                  }}
+                >
+                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                  Message
                 </Button>
                 <Button asChild variant="secondary">
                   <Link href={ROUTES.playerProfile(activeDuoProfile.uid)}>
