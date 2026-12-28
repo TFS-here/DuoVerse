@@ -52,11 +52,11 @@ export interface CurrentPlayer extends PlayerCard {
   onboardingComplete: boolean;
   /** Whether account is currently suspended (redirects to /suspended). */
   suspended: boolean;
-  /** Optional moderation restriction (chat/voice). */
+  /** Optional moderation restriction (chat, voice, or chat_and_voice). */
   restriction?: {
-    scope: "chat_and_voice";
+    scope: "chat" | "voice" | "chat_and_voice";
     reason: string;
-    untilIso: string;
+    untilIso: string | null;
   } | null;
 }
 

@@ -50,14 +50,16 @@ export function toCurrentPlayerDto(user: AuthUserRecord, now = new Date()): Curr
     user.suspendedAt !== null &&
     (user.suspendedUntil === null || user.suspendedUntil.getTime() > now.getTime());
 
+  const restrictionActive =
+    user.restrictedScope !== null &&
+    (user.restrictedUntil === null || user.restrictedUntil.getTime() > now.getTime());
+
   const activeRestriction =
-    user.restrictedScope === "chat_and_voice" &&
-    user.restrictedUntil !== null &&
-    user.restrictedUntil.getTime() > now.getTime()
+    restrictionActive && user.restrictedScope !== null
       ? {
-          scope: "chat_and_voice" as const,
+          scope: user.restrictedScope,
           reason: user.restrictionReason ?? "Temporary restriction",
-          untilIso: user.restrictedUntil.toISOString(),
+          untilIso: user.restrictedUntil ? user.restrictedUntil.toISOString() : null,
         }
       : null;
 

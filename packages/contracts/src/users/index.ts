@@ -3,10 +3,13 @@ import { IsoDateTimeSchema, NonEmptyIdSchema, UidSchema } from "../common/index.
 
 export const UserRoleSchema = z.enum(["player", "moderator", "admin"]);
 
+export const RestrictedScopeSchema = z.enum(["chat", "voice", "chat_and_voice"]);
+
 export const ModerationRestrictionSchema = z.object({
-  scope: z.enum(["chat_and_voice"]),
+  scope: RestrictedScopeSchema,
   reason: z.string().min(1).max(300),
-  untilIso: IsoDateTimeSchema,
+  /** Null represents an active permanent restriction until lifted by moderation. */
+  untilIso: IsoDateTimeSchema.nullable(),
 });
 
 export const SuspensionSummarySchema = z.object({

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   ApiErrorCodeSchema,
   ApiErrorEnvelopeSchema,
+  AuthSessionResponseSchema,
   CreateReportRequestSchema,
   CursorPaginationQuerySchema,
   MatchActionCommandSchema,
@@ -12,6 +13,7 @@ import {
   MessageDeliveredAckBatchSchema,
   MessageDeliveredAckSchema,
   MessageKindSchema,
+  ModerationRestrictionSchema,
   PublicMemoryCardSchema,
   RoomChatSendCommandSchema,
   RoomCodeSchema,
@@ -20,6 +22,7 @@ import {
   SettingsSchema,
   UidSchema,
   UpdateProfileRequestSchema,
+  validateMessageBody,
 } from "./index.ts";
 
 test("UID and room code schemas reject ambiguous 0, O, 1, I characters", () => {
@@ -315,6 +318,81 @@ test("M13.1 contracts enforce new error codes, text-only kind, Decision 4 Unicod
         (_, i) => `11111111-1111-4111-8111-1111111111${String(i).padStart(2, "0")}`,
       ),
     }).success,
+    false,
+  );
+});
+
+test("M13.1 canonical Unicode pipeline handles NFKC expansion, bidi stripping, raw caps, and parity", () => {
+  const cases: Array<{ name: string; raw: string; expectedOk: boolean; expectedValue?: string; expectedReason?: string }> = [
+    { name: "FDFA*120 NFKC expansion", raw: "\uFDFA".repeat(120), expectedOk: false, expectedReason: "too_many_graphemes" },
+    { name: "fi-ligature*500 NFKC expansion", raw: "\uFB01".repeat(500), expectedOk: false, expectedReason: "too_many_graphemes" },
+    { name: "bidi-only empty after sanitize", raw: "\u202E\u2066", expectedOk: false, expectedReason: "empty" },
+    { name: "600 bidi + hi sanitizes to hi", raw: `${"\u202E".repeat(600)}hi`, expectedOk: true, expectedValue: "hi" },
+    { name: "raw payload > 8192 UTF-16 rejected pre-NFKC", raw: "a".repeat(20_000), expectedOk: false, expectedReason: "too_large_raw" },
+    { name: "raw bidi payload > 8192 UTF-16 rejected pre-NFKC", raw: `${"\u202E".repeat(10_000)}hi`, expectedOk: false, expectedReason: "too_large_raw" },
+    {
+      name: "Bangla ZWNJ, emoji ZWJ, combining marks & English preserved",
+      raw: "\u202Eহ্যালো\u200C ক্ষ্ম বন্ধু 👨\u200D👩\u200D👧\u200D👦 Hello!\u2069",
+      expectedOk: true,
+      expectedValue: "হ্যালো\u200C ক্ষ্ম বন্ধু 👨\u200D👩\u200D👧\u200D👦 Hello!",
+    },
+  ];
+
+  for (const tc of cases) {
+    const fnRes = validateMessageBody(tc.raw);
+    const zodRes = MessageBodySchema.safeParse(tc.raw);
+    assert.equal(fnRes.ok, tc.expectedOk, `${tc.name} validateMessageBody.ok`);
+    assert.equal(zodRes.success, tc.expectedOk, `${tc.name} MessageBodySchema.success`);
+    if (tc.expectedOk) {
+      assert.equal(fnRes.ok && fnRes.value, tc.expectedValue, `${tc.name} fn value`);
+      assert.equal(zodRes.success && zodRes.data, tc.expectedValue, `${tc.name} zod value`);
+    } else if (tc.expectedReason) {
+      assert.equal(!fnRes.ok && fnRes.reason, tc.expectedReason, `${tc.name} reason`);
+    }
+  }
+});
+
+test("M13.1 ModerationRestrictionSchema & AuthSessionResponseSchema support chat, voice, chat_and_voice, permanent & null", () => {
+  const baseUser = {
+    uid: "DV-ALCE-2345",
+    nickname: "Alice",
+    avatar: {
+      bg: "#112233",
+      skin: "#FFCCAA",
+      hair: "#221100",
+      outfit: "#334455",
+      hairStyle: "short" as const,
+      accessory: "none" as const,
+    },
+    level: 1,
+    xp: 0,
+    emailVerified: true,
+    onboardingComplete: true,
+    suspended: false,
+  };
+
+  for (const scope of ["chat", "voice", "chat_and_voice"] as const) {
+    assert.equal(
+      ModerationRestrictionSchema.safeParse({
+        scope,
+        reason: "Temporary moderation",
+        untilIso: "2026-12-30T00:00:00.000Z",
+      }).success,
+      true,
+    );
+    assert.equal(
+      AuthSessionResponseSchema.safeParse({
+        user: {
+          ...baseUser,
+          restriction: { scope, reason: "Permanent moderation", untilIso: null },
+        },
+      }).success,
+      true,
+    );
+  }
+  assert.equal(AuthSessionResponseSchema.safeParse({ user: { ...baseUser, restriction: null } }).success, true);
+  assert.equal(
+    ModerationRestrictionSchema.safeParse({ scope: "invalid_scope", reason: "Bad", untilIso: null }).success,
     false,
   );
 });

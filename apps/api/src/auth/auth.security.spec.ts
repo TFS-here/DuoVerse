@@ -4,7 +4,7 @@ import test from "node:test";
 import type { ExecutionContext } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { AvatarConfigDTO } from "@duoverse/contracts";
-import { RegisterRequestSchema } from "@duoverse/contracts";
+import { AuthSessionResponseSchema, RegisterRequestSchema } from "@duoverse/contracts";
 import { ApiException } from "../common/api-exception";
 import type { AppEnv } from "../config/env.schema";
 import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, SESSION_COOKIE_NAME } from "./auth.constants";
@@ -17,7 +17,7 @@ import {
   RolesGuard,
   REQUIRED_ROLES_KEY,
 } from "./auth.guards";
-import { AuthService } from "./auth.service";
+import { AuthService, toCurrentPlayerDto } from "./auth.service";
 import type {
   AuditEventInput,
   AuthContext,
@@ -614,4 +614,66 @@ test("RedisRateLimiterService fails closed (503) on Redis failure and ConsoleEma
   );
   await devSender.sendPasswordResetEmail("a@b.com", "super-secret-reset-token-123");
   assert.doesNotMatch(JSON.stringify(logs), /super-secret-reset-token-123|secret-raw-token/);
+});
+
+test("M13.1 toCurrentPlayerDto aligns chat, voice, chat_and_voice, permanent & expired restrictions with AuthSessionResponseSchema", () => {
+  const now = new Date("2026-12-28T17:00:00.000Z");
+  const future = new Date(now.getTime() + 3_600_000);
+  const past = new Date(now.getTime() - 3_600_000);
+  const baseUser: AuthUserRecord = {
+    id: randomUUID(),
+    uid: "DV-RSTR-2345",
+    email: "rstr@example.com",
+    role: "player",
+    nickname: "PlayerOne",
+    avatarJson: null,
+    level: 2,
+    xp: 40,
+    birthDate: new Date("2000-01-01T00:00:00.000Z"),
+    emailVerifiedAt: now,
+    onboardingCompletedAt: now,
+    suspendedAt: null,
+    suspendedUntil: null,
+    suspensionReason: null,
+    restrictedScope: null,
+    restrictedUntil: null,
+    restrictionReason: null,
+    mfaEnabled: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  for (const scope of ["chat", "voice", "chat_and_voice"] as const) {
+    // Active timed restriction MUST appear (never hidden as null) and parse cleanly
+    const timedDto = toCurrentPlayerDto(
+      { ...baseUser, restrictedScope: scope, restrictedUntil: future, restrictionReason: "Abuse" },
+      now,
+    );
+    assert.deepEqual(timedDto.restriction, {
+      scope,
+      reason: "Abuse",
+      untilIso: future.toISOString(),
+    });
+    assert.equal(AuthSessionResponseSchema.safeParse({ user: timedDto }).success, true);
+
+    // Permanent restriction (restrictedUntil: null) MUST serialize untilIso: null and parse cleanly
+    const permDto = toCurrentPlayerDto(
+      { ...baseUser, restrictedScope: scope, restrictedUntil: null, restrictionReason: "Permanent" },
+      now,
+    );
+    assert.deepEqual(permDto.restriction, {
+      scope,
+      reason: "Permanent",
+      untilIso: null,
+    });
+    assert.equal(AuthSessionResponseSchema.safeParse({ user: permDto }).success, true);
+
+    // Expired restriction MUST return null
+    const expDto = toCurrentPlayerDto(
+      { ...baseUser, restrictedScope: scope, restrictedUntil: past, restrictionReason: "Old" },
+      now,
+    );
+    assert.equal(expDto.restriction, null);
+    assert.equal(AuthSessionResponseSchema.safeParse({ user: expDto }).success, true);
+  }
 });
