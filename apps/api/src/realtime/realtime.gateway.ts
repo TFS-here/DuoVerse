@@ -408,12 +408,13 @@ export class RealtimeGateway
       const authCtx = await this.authRepo.findActiveSessionByTokenHash(actor.sessionTokenHash, now);
       if (!authCtx) {
         socket.emit("system:session_revoked", { reason: "revoked" });
-        socket.disconnect(true);
+        // Defer disconnect one tick so NestJS flushes the fail-closed ACK frame first.
+        setTimeout(() => socket.disconnect(true), 25);
         return errAck("UNAUTHENTICATED", "Session expired or revoked.");
       }
       if (isUserCurrentlySuspended(authCtx.user, now)) {
         socket.emit("system:session_revoked", { reason: "suspended" });
-        socket.disconnect(true);
+        setTimeout(() => socket.disconnect(true), 25);
         return errAck("ACCOUNT_SUSPENDED", "Your account is currently suspended.");
       }
       actor.emailVerified = authCtx.user.emailVerifiedAt !== null;

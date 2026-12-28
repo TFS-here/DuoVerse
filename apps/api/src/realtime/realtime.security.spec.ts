@@ -2136,11 +2136,13 @@ test("F-04: active Socket.IO commands fail closed and disconnect when session is
   const hbRevoked = await gateway.onHeartbeat(fakeSocket as never);
   assert.equal(hbRevoked.ok, false);
   if (!hbRevoked.ok) assert.equal(hbRevoked.error.code, "UNAUTHENTICATED");
+  await new Promise((r) => setTimeout(r, 40));
   assert.equal(disconnected, 1);
   assert.equal(emitted[0]?.event, "system:session_revoked");
 
   const cancelRevoked = await gateway.onMatchmakingCancel(fakeSocket as never);
   assert.equal(cancelRevoked.ok, false);
+  await new Promise((r) => setTimeout(r, 40));
   assert.equal(disconnected, 2);
 
   // Newly suspended account MUST fail closed & disconnect immediately
@@ -2151,6 +2153,7 @@ test("F-04: active Socket.IO commands fail closed and disconnect when session is
   const roomCreateSuspended = await gateway.onRoomCreate(fakeSocket as never, { gameId: "tic-tac-toe" });
   assert.equal(roomCreateSuspended.ok, false);
   if (!roomCreateSuspended.ok) assert.equal(roomCreateSuspended.error.code, "ACCOUNT_SUSPENDED");
+  await new Promise((r) => setTimeout(r, 40));
   assert.equal(disconnected, 3);
 
   // Auth DB outage MUST fail closed with INTERNAL_ERROR and NOT run the protected command
