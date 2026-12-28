@@ -1,24 +1,33 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
+import type { AvatarConfigDTO } from "@duoverse/contracts";
 import { isScopeRestricted } from "../auth/auth.guards";
 import { PrismaService } from "../database/prisma.service";
 import { lockUidPair, txIsBlockedEitherWay } from "../social/prisma-social.repository";
 import { clampPageLimit, isUserCurrentlySuspended, orderUidPair } from "../social/social.constants";
+import { DEFAULT_PRIVACY_SETTINGS } from "../social/social.types";
 import {
   buildMessageOutboxEventId,
+  encodeInboxCursor,
+  PERMANENT_MUTE_UTC,
   validateMessageBodyForPersistence,
+  type InboxCursor,
 } from "./messaging.constants";
 import type {
+  ConversationDetailForActor,
+  ConversationInboxRow,
   ConversationParticipantRecord,
   ConversationRecord,
   ConversationViewForActor,
   MarkConversationReadResult,
   MessageOutboxRecord,
   MessageRecord,
+  MessagesListForActor,
   MessagingRepository,
   OpenConversationResult,
   PersistMessageInput,
   PersistMessageResult,
+  UpdateConversationPrefsResult,
 } from "./messaging.types";
 
 type TxClient = Prisma.TransactionClient;
@@ -56,6 +65,34 @@ function mapOutbox(row: {
   deliveredAt: Date | null;
 }): MessageOutboxRecord {
   return { ...row };
+}
+
+interface RawInboxRow {
+  conversation_id: string;
+  user_low_uid: string;
+  user_high_uid: string;
+  last_delivered_seq: bigint;
+  last_read_seq: bigint;
+  unread_count: number;
+  muted_until: Date | null;
+  last_activity_at: Date;
+  peer_uid: string;
+  peer_nickname: string | null;
+  peer_avatar_json: unknown;
+  peer_level: number;
+  peer_last_read_seq: bigint;
+  actor_read_receipts: boolean | null;
+  peer_read_receipts: boolean | null;
+  is_friend: boolean;
+  last_msg_id: string | null;
+  last_msg_seq: bigint | null;
+  last_msg_sender_uid: string | null;
+  last_msg_kind: "text" | null;
+  last_msg_body: string | null;
+  last_msg_idem: string | null;
+  last_msg_delivered_at: Date | null;
+  last_msg_created_at: Date | null;
+  last_msg_redacted_at: Date | null;
 }
 
 /**
@@ -100,15 +137,13 @@ export async function computeNextContiguousDeliveredSeq(
 }
 
 /**
- * Milestone 13.1 PostgreSQL persistence layer for 1:1 conversations, participants,
- * monotonic sequence allocation, message idempotency, and outbox rows.
+ * Milestone 13.1 / 13.2 PostgreSQL persistence layer for 1:1 conversations, participants,
+ * monotonic sequence allocation, message idempotency, inbox pagination, preferences, and outbox.
  *
  * Strictly obeys authoritative M13 Section 4 global lock hierarchy:
  *   Non-locking pre-read -> L1 lockUidPair -> L2 conversations FOR UPDATE
  *   -> L3 conversation_participants (UID ASC) FOR UPDATE
  *   -> L4 messages (seq ASC) -> message_delivery_outbox (event_id ASC).
- *
- * Does NOT expose REST controllers or Socket.IO delivery relay (M13.2 / M13.3).
  */
 @Injectable()
 export class PrismaMessagingRepository implements MessagingRepository {
@@ -262,7 +297,6 @@ export class PrismaMessagingRepository implements MessagingRepository {
       }),
     ]);
 
-    // Decision 2: Block hides thread uniformly for both parties (caller returns 404).
     if (blocked) return null;
 
     return {
@@ -272,6 +306,265 @@ export class PrismaMessagingRepository implements MessagingRepository {
       lastMessage: conv.lastMessage ? mapMessage(conv.lastMessage) : null,
       readOnly: friendship === null,
     };
+  }
+
+  async getConversationDetailForActor(
+    conversationId: string,
+    actorUid: string,
+  ): Promise<ConversationDetailForActor | null> {
+    const conv = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: {
+        lastMessage: true,
+        participants: true,
+      },
+    });
+    if (!conv) return null;
+    if (conv.userLowUid !== actorUid && conv.userHighUid !== actorUid) return null;
+
+    const actorParticipant = conv.participants.find((p) => p.userUid === actorUid);
+    const peerParticipant = conv.participants.find((p) => p.userUid !== actorUid);
+    if (!actorParticipant || !peerParticipant) return null;
+
+    const peerUid = peerParticipant.userUid;
+    const [blocked, friendship, peerUser, privacyRows] = await Promise.all([
+      this.prisma.blockRelationship.findFirst({
+        where: {
+          OR: [
+            { blockerUid: conv.userLowUid, blockedUid: conv.userHighUid },
+            { blockerUid: conv.userHighUid, blockedUid: conv.userLowUid },
+          ],
+        },
+        select: { id: true },
+      }),
+      this.prisma.friendship.findUnique({
+        where: {
+          userLowUid_userHighUid: {
+            userLowUid: conv.userLowUid,
+            userHighUid: conv.userHighUid,
+          },
+        },
+        select: { id: true },
+      }),
+      this.prisma.user.findUnique({
+        where: { uid: peerUid },
+        select: { uid: true, nickname: true, avatarJson: true, level: true },
+      }),
+      this.prisma.userPrivacySettings.findMany({
+        where: { userUid: { in: [actorUid, peerUid] } },
+        select: { userUid: true, readReceipts: true },
+      }),
+    ]);
+
+    if (blocked || !peerUser) return null;
+
+    const actorReadReceipts =
+      privacyRows.find((r) => r.userUid === actorUid)?.readReceipts ??
+      DEFAULT_PRIVACY_SETTINGS(actorUid).readReceipts;
+    const peerReadReceipts =
+      privacyRows.find((r) => r.userUid === peerUid)?.readReceipts ??
+      DEFAULT_PRIVACY_SETTINGS(peerUid).readReceipts;
+
+    return {
+      conversation: conv,
+      actorParticipant,
+      peerParticipant,
+      peer: {
+        uid: peerUser.uid,
+        nickname: peerUser.nickname,
+        avatarJson: peerUser.avatarJson as AvatarConfigDTO | null,
+        level: peerUser.level,
+      },
+      lastMessage: conv.lastMessage ? mapMessage(conv.lastMessage) : null,
+      readOnly: friendship === null,
+      actorReadReceipts,
+      peerReadReceipts,
+    };
+  }
+
+  async listConversationsForUser(
+    actorUid: string,
+    limit: number,
+    cursor: InboxCursor | null,
+  ): Promise<{ items: ConversationInboxRow[]; nextCursor: string | null; totalUnread: number }> {
+    const safeLimit = clampPageLimit(limit);
+    const takeLimit = safeLimit + 1;
+
+    // Exclude hidden AND blocked conversations strictly in SQL BEFORE LIMIT.
+    const [rows, totalUnread] = await Promise.all([
+      cursor
+        ? this.prisma.$queryRaw<RawInboxRow[]>`
+            SELECT
+              cp."conversation_id",
+              c."user_low_uid",
+              c."user_high_uid",
+              cp."last_delivered_seq",
+              cp."last_read_seq",
+              cp."unread_count",
+              cp."muted_until",
+              cp."last_activity_at",
+              u."uid" AS peer_uid,
+              u."nickname" AS peer_nickname,
+              u."avatar_json" AS peer_avatar_json,
+              u."level" AS peer_level,
+              peer_cp."last_read_seq" AS peer_last_read_seq,
+              actor_ps."read_receipts" AS actor_read_receipts,
+              peer_ps."read_receipts" AS peer_read_receipts,
+              EXISTS (
+                SELECT 1 FROM "friendships" f
+                WHERE f."user_low_uid" = c."user_low_uid" AND f."user_high_uid" = c."user_high_uid"
+              ) AS is_friend,
+              lm."id" AS last_msg_id,
+              lm."seq" AS last_msg_seq,
+              lm."sender_uid" AS last_msg_sender_uid,
+              lm."kind" AS last_msg_kind,
+              lm."body" AS last_msg_body,
+              lm."client_idempotency_key" AS last_msg_idem,
+              lm."delivered_at" AS last_msg_delivered_at,
+              lm."created_at" AS last_msg_created_at,
+              lm."redacted_at" AS last_msg_redacted_at
+            FROM "conversation_participants" cp
+            INNER JOIN "conversations" c ON c."id" = cp."conversation_id"
+            INNER JOIN "conversation_participants" peer_cp
+              ON peer_cp."conversation_id" = c."id" AND peer_cp."user_uid" <> ${actorUid}
+            INNER JOIN "users" u ON u."uid" = peer_cp."user_uid"
+            LEFT JOIN "user_privacy_settings" actor_ps ON actor_ps."user_uid" = ${actorUid}
+            LEFT JOIN "user_privacy_settings" peer_ps ON peer_ps."user_uid" = peer_cp."user_uid"
+            LEFT JOIN "messages" lm ON lm."id" = c."last_message_id"
+            WHERE cp."user_uid" = ${actorUid}
+              AND cp."hidden_at" IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM "block_relationships" b
+                WHERE (b."blocker_uid" = c."user_low_uid" AND b."blocked_uid" = c."user_high_uid")
+                   OR (b."blocker_uid" = c."user_high_uid" AND b."blocked_uid" = c."user_low_uid")
+              )
+              AND (
+                cp."last_activity_at" < ${cursor.lastActivityAt}
+                OR (
+                  cp."last_activity_at" = ${cursor.lastActivityAt}
+                  AND cp."conversation_id" < ${cursor.conversationId}::uuid
+                )
+              )
+            ORDER BY cp."last_activity_at" DESC, cp."conversation_id" DESC
+            LIMIT ${takeLimit}
+          `
+        : this.prisma.$queryRaw<RawInboxRow[]>`
+            SELECT
+              cp."conversation_id",
+              c."user_low_uid",
+              c."user_high_uid",
+              cp."last_delivered_seq",
+              cp."last_read_seq",
+              cp."unread_count",
+              cp."muted_until",
+              cp."last_activity_at",
+              u."uid" AS peer_uid,
+              u."nickname" AS peer_nickname,
+              u."avatar_json" AS peer_avatar_json,
+              u."level" AS peer_level,
+              peer_cp."last_read_seq" AS peer_last_read_seq,
+              actor_ps."read_receipts" AS actor_read_receipts,
+              peer_ps."read_receipts" AS peer_read_receipts,
+              EXISTS (
+                SELECT 1 FROM "friendships" f
+                WHERE f."user_low_uid" = c."user_low_uid" AND f."user_high_uid" = c."user_high_uid"
+              ) AS is_friend,
+              lm."id" AS last_msg_id,
+              lm."seq" AS last_msg_seq,
+              lm."sender_uid" AS last_msg_sender_uid,
+              lm."kind" AS last_msg_kind,
+              lm."body" AS last_msg_body,
+              lm."client_idempotency_key" AS last_msg_idem,
+              lm."delivered_at" AS last_msg_delivered_at,
+              lm."created_at" AS last_msg_created_at,
+              lm."redacted_at" AS last_msg_redacted_at
+            FROM "conversation_participants" cp
+            INNER JOIN "conversations" c ON c."id" = cp."conversation_id"
+            INNER JOIN "conversation_participants" peer_cp
+              ON peer_cp."conversation_id" = c."id" AND peer_cp."user_uid" <> ${actorUid}
+            INNER JOIN "users" u ON u."uid" = peer_cp."user_uid"
+            LEFT JOIN "user_privacy_settings" actor_ps ON actor_ps."user_uid" = ${actorUid}
+            LEFT JOIN "user_privacy_settings" peer_ps ON peer_ps."user_uid" = peer_cp."user_uid"
+            LEFT JOIN "messages" lm ON lm."id" = c."last_message_id"
+            WHERE cp."user_uid" = ${actorUid}
+              AND cp."hidden_at" IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM "block_relationships" b
+                WHERE (b."blocker_uid" = c."user_low_uid" AND b."blocked_uid" = c."user_high_uid")
+                   OR (b."blocker_uid" = c."user_high_uid" AND b."blocked_uid" = c."user_low_uid")
+              )
+            ORDER BY cp."last_activity_at" DESC, cp."conversation_id" DESC
+            LIMIT ${takeLimit}
+          `,
+      this.countVisibleUnreadMessages(actorUid),
+    ]);
+
+    const hasMore = rows.length > safeLimit;
+    const page = hasMore ? rows.slice(0, safeLimit) : rows;
+    const last = page[page.length - 1];
+
+    const items: ConversationInboxRow[] = page.map((r) => ({
+      conversationId: r.conversation_id,
+      peer: {
+        uid: r.peer_uid,
+        nickname: r.peer_nickname,
+        avatarJson: r.peer_avatar_json as AvatarConfigDTO | null,
+        level: r.peer_level,
+      },
+      lastMessage:
+        r.last_msg_id &&
+        r.last_msg_seq !== null &&
+        r.last_msg_sender_uid &&
+        r.last_msg_kind &&
+        r.last_msg_body !== null &&
+        r.last_msg_idem &&
+        r.last_msg_created_at
+          ? {
+              id: r.last_msg_id,
+              conversationId: r.conversation_id,
+              seq: r.last_msg_seq,
+              senderUid: r.last_msg_sender_uid,
+              kind: r.last_msg_kind,
+              body: r.last_msg_body,
+              clientIdempotencyKey: r.last_msg_idem,
+              deliveredAt: r.last_msg_delivered_at,
+              createdAt: r.last_msg_created_at,
+              redactedAt: r.last_msg_redacted_at,
+            }
+          : null,
+      unreadCount: Number(r.unread_count),
+      lastDeliveredSeq: r.last_delivered_seq,
+      lastReadSeq: r.last_read_seq,
+      mutedUntil: r.muted_until,
+      lastActivityAt: r.last_activity_at,
+      readOnly: !r.is_friend,
+      actorReadReceipts: r.actor_read_receipts ?? DEFAULT_PRIVACY_SETTINGS(actorUid).readReceipts,
+      peerReadReceipts: r.peer_read_receipts ?? DEFAULT_PRIVACY_SETTINGS(r.peer_uid).readReceipts,
+      peerLastReadSeq: r.peer_last_read_seq,
+    }));
+
+    return {
+      items,
+      nextCursor:
+        hasMore && last ? encodeInboxCursor(last.last_activity_at, last.conversation_id) : null,
+      totalUnread,
+    };
+  }
+
+  async countVisibleUnreadMessages(actorUid: string): Promise<number> {
+    const res = await this.prisma.$queryRaw<Array<{ total: number }>>`
+      SELECT COALESCE(SUM(cp."unread_count"), 0)::int AS total
+      FROM "conversation_participants" cp
+      INNER JOIN "conversations" c ON c."id" = cp."conversation_id"
+      WHERE cp."user_uid" = ${actorUid}
+        AND cp."hidden_at" IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM "block_relationships" b
+          WHERE (b."blocker_uid" = c."user_low_uid" AND b."blocked_uid" = c."user_high_uid")
+             OR (b."blocker_uid" = c."user_high_uid" AND b."blocked_uid" = c."user_low_uid")
+        )
+    `;
+    return Number(res[0]?.total ?? 0);
   }
 
   async persistMessage(input: PersistMessageInput): Promise<PersistMessageResult> {
@@ -497,6 +790,44 @@ export class PrismaMessagingRepository implements MessagingRepository {
     };
   }
 
+  async listMessagesForActor(
+    conversationId: string,
+    actorUid: string,
+    opts: { limit: number; beforeSeq?: bigint; afterSeq?: bigint },
+  ): Promise<MessagesListForActor | null> {
+    const detail = await this.getConversationDetailForActor(conversationId, actorUid);
+    if (!detail) return null;
+
+    const safeLimit = clampPageLimit(opts.limit);
+    const isCatchUp = opts.afterSeq !== undefined;
+
+    const rows = await this.prisma.message.findMany({
+      where: {
+        conversationId,
+        ...(isCatchUp
+          ? { seq: { gt: opts.afterSeq } }
+          : opts.beforeSeq !== undefined
+            ? { seq: { lt: opts.beforeSeq } }
+            : {}),
+      },
+      orderBy: { seq: isCatchUp ? "asc" : "desc" },
+      take: safeLimit + 1,
+    });
+
+    const hasMore = rows.length > safeLimit;
+    const page = hasMore ? rows.slice(0, safeLimit) : rows;
+    const last = page[page.length - 1];
+
+    return {
+      items: page.map(mapMessage),
+      nextCursorSeq: hasMore && last ? last.seq : null,
+      actorLastReadSeq: detail.actorParticipant.lastReadSeq,
+      peerLastReadSeq: detail.peerParticipant.lastReadSeq,
+      actorReadReceipts: detail.actorReadReceipts,
+      peerReadReceipts: detail.peerReadReceipts,
+    };
+  }
+
   async markConversationRead(
     conversationId: string,
     actorUid: string,
@@ -537,10 +868,10 @@ export class PrismaMessagingRepository implements MessagingRepository {
         where: { id: lastReadMessageId, conversationId },
         select: { seq: true },
       });
-      if (!targetMsg) return { ok: false, reason: "not_found" };
+      if (!targetMsg) return { ok: false, reason: "message_not_found" };
 
-      const newLastReadSeq =
-        targetMsg.seq > currentPart.last_read_seq ? targetMsg.seq : currentPart.last_read_seq;
+      const advancing = targetMsg.seq > currentPart.last_read_seq;
+      const newLastReadSeq = advancing ? targetMsg.seq : currentPart.last_read_seq;
 
       const unreadCount = await tx.message.count({
         where: {
@@ -559,12 +890,67 @@ export class PrismaMessagingRepository implements MessagingRepository {
         },
         data: {
           lastReadSeq: newLastReadSeq,
-          lastReadAt: now,
+          ...(advancing ? { lastReadAt: now } : {}),
           unreadCount,
         },
       });
 
       return { ok: true, lastReadSeq: newLastReadSeq, unreadCount };
+    });
+  }
+
+  async updateConversationPreferences(
+    conversationId: string,
+    actorUid: string,
+    patch: { hidden?: boolean; muted?: boolean },
+    now: Date,
+  ): Promise<UpdateConversationPrefsResult | null> {
+    const routing = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { id: true, userLowUid: true, userHighUid: true },
+    });
+    if (!routing) return null;
+    if (routing.userLowUid !== actorUid && routing.userHighUid !== actorUid) {
+      return null;
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await lockUidPair(tx, routing.userLowUid, routing.userHighUid);
+      if (await txIsBlockedEitherWay(tx, routing.userLowUid, routing.userHighUid)) {
+        return null;
+      }
+
+      await tx.$executeRaw`
+        SELECT "id" FROM "conversations" WHERE "id" = ${conversationId}::uuid FOR UPDATE
+      `;
+
+      const existing = await tx.conversationParticipant.findUnique({
+        where: { conversationId_userUid: { conversationId, userUid: actorUid } },
+      });
+      if (!existing) return null;
+
+      const updated = await tx.conversationParticipant.update({
+        where: { conversationId_userUid: { conversationId, userUid: actorUid } },
+        data: {
+          ...(patch.hidden === true
+            ? { hiddenAt: now }
+            : patch.hidden === false
+              ? { hiddenAt: null }
+              : {}),
+          ...(patch.muted === true
+            ? { mutedUntil: PERMANENT_MUTE_UTC }
+            : patch.muted === false
+              ? { mutedUntil: null }
+              : {}),
+        },
+        select: { hiddenAt: true, mutedUntil: true },
+      });
+
+      return {
+        ok: true,
+        hidden: updated.hiddenAt !== null,
+        mutedUntil: updated.mutedUntil,
+      };
     });
   }
 

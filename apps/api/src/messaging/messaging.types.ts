@@ -1,4 +1,5 @@
-import type { MessageKind } from "@duoverse/contracts";
+import type { AvatarConfigDTO, MessageKind } from "@duoverse/contracts";
+import type { InboxCursor } from "./messaging.constants";
 
 export interface ConversationRecord {
   id: string;
@@ -23,6 +24,13 @@ export interface ConversationParticipantRecord {
   hiddenAt: Date | null;
   lastActivityAt: Date;
   joinedAt: Date;
+}
+
+export interface MessagingPeerProfile {
+  uid: string;
+  nickname: string | null;
+  avatarJson: AvatarConfigDTO | null;
+  level: number;
 }
 
 export interface MessageRecord {
@@ -105,7 +113,13 @@ export type PersistMessageResult =
 
 export type MarkConversationReadResult =
   | { ok: true; lastReadSeq: bigint; unreadCount: number }
-  | { ok: false; reason: "not_found" };
+  | { ok: false; reason: "not_found" | "message_not_found" };
+
+export interface UpdateConversationPrefsResult {
+  ok: true;
+  hidden: boolean;
+  mutedUntil: Date | null;
+}
 
 export interface ConversationViewForActor {
   conversation: ConversationRecord;
@@ -115,12 +129,57 @@ export interface ConversationViewForActor {
   readOnly: boolean;
 }
 
+export interface ConversationDetailForActor {
+  conversation: ConversationRecord;
+  actorParticipant: ConversationParticipantRecord;
+  peerParticipant: ConversationParticipantRecord;
+  peer: MessagingPeerProfile;
+  lastMessage: MessageRecord | null;
+  readOnly: boolean;
+  actorReadReceipts: boolean;
+  peerReadReceipts: boolean;
+}
+
+export interface ConversationInboxRow {
+  conversationId: string;
+  peer: MessagingPeerProfile;
+  lastMessage: MessageRecord | null;
+  unreadCount: number;
+  lastDeliveredSeq: bigint;
+  lastReadSeq: bigint;
+  mutedUntil: Date | null;
+  lastActivityAt: Date;
+  readOnly: boolean;
+  actorReadReceipts: boolean;
+  peerReadReceipts: boolean;
+  peerLastReadSeq: bigint;
+}
+
+export interface MessagesListForActor {
+  items: MessageRecord[];
+  nextCursorSeq: bigint | null;
+  actorLastReadSeq: bigint;
+  peerLastReadSeq: bigint;
+  actorReadReceipts: boolean;
+  peerReadReceipts: boolean;
+}
+
 export interface MessagingRepository {
   openConversation(actorUid: string, peerUid: string, now: Date): Promise<OpenConversationResult>;
   getConversationForActor(
     conversationId: string,
     actorUid: string,
   ): Promise<ConversationViewForActor | null>;
+  getConversationDetailForActor(
+    conversationId: string,
+    actorUid: string,
+  ): Promise<ConversationDetailForActor | null>;
+  listConversationsForUser(
+    actorUid: string,
+    limit: number,
+    cursor: InboxCursor | null,
+  ): Promise<{ items: ConversationInboxRow[]; nextCursor: string | null; totalUnread: number }>;
+  countVisibleUnreadMessages(actorUid: string): Promise<number>;
   persistMessage(input: PersistMessageInput): Promise<PersistMessageResult>;
   listMessagesBySeqCursor(
     conversationId: string,
@@ -128,12 +187,23 @@ export interface MessagingRepository {
     limit: number,
     beforeSeq?: bigint,
   ): Promise<{ items: MessageRecord[]; nextBeforeSeq: bigint | null } | null>;
+  listMessagesForActor(
+    conversationId: string,
+    actorUid: string,
+    opts: { limit: number; beforeSeq?: bigint; afterSeq?: bigint },
+  ): Promise<MessagesListForActor | null>;
   markConversationRead(
     conversationId: string,
     actorUid: string,
     lastReadMessageId: string,
     now: Date,
   ): Promise<MarkConversationReadResult>;
+  updateConversationPreferences(
+    conversationId: string,
+    actorUid: string,
+    patch: { hidden?: boolean; muted?: boolean },
+    now: Date,
+  ): Promise<UpdateConversationPrefsResult | null>;
   suppressPendingOutboxForPair(
     uidA: string,
     uidB: string,
