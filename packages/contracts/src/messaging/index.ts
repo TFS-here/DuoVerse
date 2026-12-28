@@ -232,6 +232,105 @@ export const MessageDeliveredAckBatchResponseSchema = z.object({
   lastDeliveredSeq: z.number().int().nonnegative(),
 });
 
+// ---------- M13.3 Socket.IO Realtime Messaging Contracts ----------
+
+/** C -> S `message:send` (senderUid derived strictly from authenticated socket session). */
+export const MessageSendCommandSchema = z
+  .object({
+    conversationId: z.string().uuid(),
+    kind: MessageKindSchema.default("text"),
+    body: MessageBodySchema,
+    idempotencyKey: IdempotencyKeySchema,
+  })
+  .strict();
+
+/**
+ * S -> C `message:new` delivery envelope sent strictly to `user:<recipientUid>`.
+ * Never exposes internal DB `lease_token`.
+ */
+export const MessageNewDeliveryEnvelopeSchema = z
+  .object({
+    eventId: NonEmptyIdSchema,
+    deliveryAttemptId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+    message: MessageSchema,
+    unreadCount: z.number().int().nonnegative(),
+  })
+  .strict();
+
+/** S -> C `message:delivered` emitted to `user:<senderUid>` strictly after client ACK commits. */
+export const MessageDeliveredEventSchema = z
+  .object({
+    conversationId: z.string().uuid(),
+    messageId: z.string().uuid(),
+    messageSeq: z.number().int().positive(),
+    recipientUid: UidSchema,
+    lastDeliveredSeq: z.number().int().nonnegative(),
+    deliveredAtIso: IsoDateTimeSchema,
+  })
+  .strict();
+
+/** C -> S `message:read` (readerUid derived strictly from authenticated socket session). */
+export const MessageReadCommandSchema = z
+  .object({
+    conversationId: z.string().uuid(),
+    lastReadMessageId: z.string().uuid(),
+  })
+  .strict();
+
+/** S -> C `message:read_receipt` emitted only when BOTH participants allow `readReceipts`. */
+export const MessageReadReceiptEventSchema = z
+  .object({
+    conversationId: z.string().uuid(),
+    readerUid: UidSchema,
+    lastReadSeq: z.number().int().positive(),
+    readAtIso: IsoDateTimeSchema,
+  })
+  .strict();
+
+/** S -> C `conversation:updated` sent to `user:<uid>` for multi-tab inbox & badge sync. */
+export const ConversationUpdatedEventSchema = z
+  .object({
+    conversationId: z.string().uuid(),
+    lastMessage: MessageSchema.nullable(),
+    lastSeq: z.number().int().nonnegative(),
+    unreadCount: z.number().int().nonnegative(),
+    totalUnread: z.number().int().nonnegative(),
+    readOnly: z.boolean().optional(),
+    updatedAtIso: IsoDateTimeSchema,
+  })
+  .strict();
+
+/** S -> C `conversation:removed` tombstone (never discloses block direction). */
+export const ConversationRemovedEventSchema = z
+  .object({
+    conversationId: z.string().uuid(),
+    removedAtIso: IsoDateTimeSchema,
+  })
+  .strict();
+
+/** C -> S `conversation:resync` sequence catch-up command. */
+export const ConversationResyncCommandSchema = z
+  .object({
+    conversationId: z.string().uuid(),
+    afterSeq: z.number().int().min(0),
+    limit: z.number().int().min(1).max(50).optional(),
+  })
+  .strict();
+
+export const ConversationResyncResponseSchema = z
+  .object({
+    conversationId: z.string().uuid(),
+    messages: z.array(MessageSchema),
+    hasMore: z.boolean(),
+    lastReadSeq: z.number().int().nonnegative(),
+    lastDeliveredSeq: z.number().int().nonnegative(),
+    peerLastDeliveredSeq: z.number().int().nonnegative(),
+    peerLastReadSeq: z.number().int().nonnegative().optional(),
+    readOnly: z.boolean(),
+  })
+  .strict();
+
 export const ConversationsPageSchema = createCursorPageSchema(ConversationSummarySchema);
 export const ConversationsInboxResponseSchema = ConversationsPageSchema.extend({
   totalUnread: z.number().int().nonnegative(),
@@ -252,3 +351,12 @@ export type MessageDeliveredAckBatchDTO = z.infer<typeof MessageDeliveredAckBatc
 export type MessageDeliveredAckBatchResponseDTO = z.infer<
   typeof MessageDeliveredAckBatchResponseSchema
 >;
+export type MessageSendCommandDTO = z.infer<typeof MessageSendCommandSchema>;
+export type MessageNewDeliveryEnvelopeDTO = z.infer<typeof MessageNewDeliveryEnvelopeSchema>;
+export type MessageDeliveredEventDTO = z.infer<typeof MessageDeliveredEventSchema>;
+export type MessageReadCommandDTO = z.infer<typeof MessageReadCommandSchema>;
+export type MessageReadReceiptEventDTO = z.infer<typeof MessageReadReceiptEventSchema>;
+export type ConversationUpdatedEventDTO = z.infer<typeof ConversationUpdatedEventSchema>;
+export type ConversationRemovedEventDTO = z.infer<typeof ConversationRemovedEventSchema>;
+export type ConversationResyncCommandDTO = z.infer<typeof ConversationResyncCommandSchema>;
+export type ConversationResyncResponseDTO = z.infer<typeof ConversationResyncResponseSchema>;

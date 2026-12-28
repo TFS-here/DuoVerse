@@ -5,7 +5,11 @@ import {
   ApiErrorEnvelopeSchema,
   AuthSessionResponseSchema,
   ConversationDetailSchema,
+  ConversationRemovedEventSchema,
+  ConversationResyncCommandSchema,
+  ConversationResyncResponseSchema,
   ConversationsInboxResponseSchema,
+  ConversationUpdatedEventSchema,
   CreateReportRequestSchema,
   CursorPaginationQuerySchema,
   MarkConversationReadResponseSchema,
@@ -15,7 +19,12 @@ import {
   MessageBodySchema,
   MessageDeliveredAckBatchSchema,
   MessageDeliveredAckSchema,
+  MessageDeliveredEventSchema,
   MessageKindSchema,
+  MessageNewDeliveryEnvelopeSchema,
+  MessageReadCommandSchema,
+  MessageReadReceiptEventSchema,
+  MessageSendCommandSchema,
   MessagesQuerySchema,
   ModerationRestrictionSchema,
   PublicMemoryCardSchema,
@@ -476,4 +485,139 @@ test("M13.2 messaging REST contracts validate detail, inbox, preferences, read r
   assert.equal(MessagesQuerySchema.safeParse({ limit: 30 }).success, true);
   assert.equal(MessagesQuerySchema.safeParse({ afterSeq: 0, limit: 50 }).success, true);
   assert.equal(MessagesQuerySchema.safeParse({ afterSeq: -1 }).success, false);
+});
+
+test("M13.3 Socket.IO messaging contracts stay strict and never expose leaseToken or senderUid", () => {
+  const convId = "11111111-1111-4111-8111-111111111111";
+  const msgId = "22222222-2222-4222-8222-222222222222";
+  const attemptId = "33333333-3333-4333-8333-333333333333";
+  const msg = {
+    id: msgId,
+    conversationId: convId,
+    seq: 2,
+    senderUid: "DV-ALCE-2345",
+    kind: "text" as const,
+    body: "হ্যালো!",
+    deliveredAtIso: null,
+    deliveryStatus: "sent" as const,
+    createdAtIso: "2026-12-28T18:00:00.000Z",
+  };
+
+  assert.equal(
+    MessageSendCommandSchema.safeParse({
+      conversationId: convId,
+      body: "হ্যালো!",
+      idempotencyKey: attemptId,
+    }).success,
+    true,
+  );
+  assert.equal(
+    MessageSendCommandSchema.safeParse({
+      conversationId: convId,
+      senderUid: "DV-EVIL-2345",
+      body: "Spoof",
+      idempotencyKey: attemptId,
+    }).success,
+    false,
+  );
+  assert.equal(
+    MessageNewDeliveryEnvelopeSchema.safeParse({
+      eventId: `msg-new:${msgId}:DV-BBBB-2345`,
+      deliveryAttemptId: attemptId,
+      conversationId: convId,
+      message: msg,
+      unreadCount: 1,
+    }).success,
+    true,
+  );
+  assert.equal(
+    MessageNewDeliveryEnvelopeSchema.safeParse({
+      eventId: `msg-new:${msgId}:DV-BBBB-2345`,
+      deliveryAttemptId: attemptId,
+      leaseToken: attemptId,
+      conversationId: convId,
+      message: msg,
+      unreadCount: 1,
+    }).success,
+    false,
+  );
+  assert.equal(
+    MessageDeliveredEventSchema.safeParse({
+      conversationId: convId,
+      messageId: msgId,
+      messageSeq: 2,
+      recipientUid: "DV-BBBB-2345",
+      lastDeliveredSeq: 1,
+      deliveredAtIso: "2026-12-28T18:00:01.000Z",
+    }).success,
+    true,
+  );
+  assert.equal(
+    MessageReadCommandSchema.safeParse({ conversationId: convId, lastReadMessageId: msgId }).success,
+    true,
+  );
+  assert.equal(
+    MessageReadCommandSchema.safeParse({
+      conversationId: convId,
+      lastReadMessageId: msgId,
+      readerUid: "DV-EVIL-2345",
+    }).success,
+    false,
+  );
+  assert.equal(
+    MessageReadReceiptEventSchema.safeParse({
+      conversationId: convId,
+      readerUid: "DV-BBBB-2345",
+      lastReadSeq: 2,
+      readAtIso: "2026-12-28T18:00:02.000Z",
+    }).success,
+    true,
+  );
+  assert.equal(
+    ConversationUpdatedEventSchema.safeParse({
+      conversationId: convId,
+      lastMessage: msg,
+      lastSeq: 2,
+      unreadCount: 1,
+      totalUnread: 3,
+      readOnly: false,
+      updatedAtIso: "2026-12-28T18:00:00.000Z",
+    }).success,
+    true,
+  );
+  assert.equal(
+    ConversationRemovedEventSchema.safeParse({
+      conversationId: convId,
+      removedAtIso: "2026-12-28T18:00:03.000Z",
+    }).success,
+    true,
+  );
+  assert.equal(
+    ConversationRemovedEventSchema.safeParse({
+      conversationId: convId,
+      removedAtIso: "2026-12-28T18:00:03.000Z",
+      blockedBy: "DV-ALCE-2345",
+    }).success,
+    false,
+  );
+  assert.equal(
+    ConversationResyncCommandSchema.safeParse({ conversationId: convId, afterSeq: 0 }).success,
+    true,
+  );
+  assert.equal(
+    ConversationResyncCommandSchema.safeParse({ conversationId: convId, afterSeq: -1 }).success,
+    false,
+  );
+  assert.equal(
+    ConversationResyncResponseSchema.safeParse({
+      conversationId: convId,
+      messages: [msg],
+      hasMore: false,
+      lastReadSeq: 1,
+      lastDeliveredSeq: 2,
+      peerLastDeliveredSeq: 2,
+      readOnly: false,
+    }).success,
+    true,
+  );
 });
