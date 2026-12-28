@@ -7,8 +7,15 @@ import type {
   AuthContext,
   AuthRepository,
   AuthUserRecord,
+  RestrictedScope,
   SessionRecord,
 } from "./auth.types";
+import { buildInitialPrivacySettings } from "../social/privacy-policy";
+
+function parseRestrictedScope(raw: string | null): RestrictedScope | null {
+  if (raw === "chat" || raw === "voice" || raw === "chat_and_voice") return raw;
+  return null;
+}
 
 function mapUser(row: {
   id: string;
@@ -35,7 +42,7 @@ function mapUser(row: {
   return {
     ...row,
     avatarJson: row.avatarJson as AvatarConfigDTO | null,
-    restrictedScope: row.restrictedScope === "chat_and_voice" ? "chat_and_voice" : null,
+    restrictedScope: parseRestrictedScope(row.restrictedScope),
   };
 }
 
@@ -87,6 +94,7 @@ export class PrismaAuthRepository implements AuthRepository {
     verificationTokenHash: string;
     verificationExpiresAt: Date;
   }): Promise<AuthUserRecord> {
+    const initialPrivacy = buildInitialPrivacySettings(input.uid, input.birthDate);
     const created = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -95,6 +103,18 @@ export class PrismaAuthRepository implements AuthRepository {
           birthDate: input.birthDate,
           avatarJson: input.avatarJson as unknown as Prisma.InputJsonValue,
           credential: { create: { passwordHash: input.passwordHash } },
+          privacySettings: {
+            create: {
+              findableByNickname: initialPrivacy.findableByNickname,
+              friendRequestPolicy: initialPrivacy.friendRequestPolicy,
+              showOnlineStatus: initialPrivacy.showOnlineStatus,
+              readReceipts: initialPrivacy.readReceipts,
+              notifyRequests: initialPrivacy.notifyRequests,
+              notifyInvites: initialPrivacy.notifyInvites,
+              notifyMessages: initialPrivacy.notifyMessages,
+              notifyAnnouncements: initialPrivacy.notifyAnnouncements,
+            },
+          },
           emailVerificationTokens: {
             create: {
               tokenHash: input.verificationTokenHash,

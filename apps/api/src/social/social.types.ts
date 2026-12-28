@@ -17,6 +17,8 @@ export interface SocialUserRecord {
   coverId: string;
   avatarJson: AvatarConfigDTO | null;
   level: number;
+  /** Server-internal UTC birth date used solely for minor privacy caps; NEVER projected to DTOs. */
+  birthDate?: Date;
   suspendedAt: Date | null;
   suspendedUntil: Date | null;
 }

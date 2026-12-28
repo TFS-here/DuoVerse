@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { AvatarConfigDTO } from "@duoverse/contracts";
+import { getAdultBirthDateCutoffUtc, isMinorUtc } from "../auth/crypto.util";
 import { PrismaService } from "../database/prisma.service";
 import { encodeCursor, type KeysetCursor, orderUidPair } from "./social.constants";
 import type {
@@ -44,6 +45,7 @@ function mapUser(row: {
   coverId: string;
   avatarJson: unknown;
   level: number;
+  birthDate?: Date;
   suspendedAt: Date | null;
   suspendedUntil: Date | null;
 }): SocialUserRecord {
@@ -55,10 +57,10 @@ function mapUser(row: {
 
 /**
  * Acquires deterministic PostgreSQL transaction-scoped advisory locks in canonical ascending
- * UID order so concurrent block/unfriend/accept/duo calls between the same pair serialize
- * safely without deadlocks.
+ * UID order so concurrent block/unfriend/accept/duo/messaging calls between the same pair
+ * serialize safely (global L1 lock shared across M11 & M13).
  */
-async function lockUidPair(tx: TxClient, uidA: string, uidB: string): Promise<void> {
+export async function lockUidPair(tx: TxClient, uidA: string, uidB: string): Promise<void> {
   const [low, high] = orderUidPair(uidA, uidB);
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`social:${low}`}, 0))`;
   if (high !== low) {
@@ -66,7 +68,11 @@ async function lockUidPair(tx: TxClient, uidA: string, uidB: string): Promise<vo
   }
 }
 
-async function txIsBlockedEitherWay(tx: TxClient, uidA: string, uidB: string): Promise<boolean> {
+export async function txIsBlockedEitherWay(
+  tx: TxClient,
+  uidA: string,
+  uidB: string,
+): Promise<boolean> {
   const hit = await tx.blockRelationship.findFirst({
     where: {
       OR: [
@@ -104,6 +110,8 @@ export class PrismaSocialRepository implements SocialRepository {
       where: {
         uid: { not: input.actorUid },
         nickname: { contains: input.query, mode: "insensitive" },
+        // Server-side minor cap: accounts aged < 18 are never discoverable by nickname.
+        birthDate: { lte: getAdultBirthDateCutoffUtc(input.now) },
         // Consistent suspension check: exclude active/permanent suspensions, allow expired ones.
         OR: [{ suspendedAt: null }, { suspendedUntil: { lte: input.now } }],
         // Apply privacy & bidirectional block exclusions BEFORE `take: limit`.
@@ -384,11 +392,20 @@ export class PrismaSocialRepository implements SocialRepository {
         if (existingPending) {
           return { ok: false, reason: "duplicate_pending", existing: existingPending };
         }
-        const targetSettings = await tx.userPrivacySettings.findUnique({
-          where: { userUid: recipientUid },
-          select: { friendRequestPolicy: true },
-        });
-        if (targetSettings?.friendRequestPolicy === "no_one") {
+        const [targetUser, targetSettings] = await Promise.all([
+          tx.user.findUnique({
+            where: { uid: recipientUid },
+            select: { birthDate: true },
+          }),
+          tx.userPrivacySettings.findUnique({
+            where: { userUid: recipientUid },
+            select: { friendRequestPolicy: true },
+          }),
+        ]);
+        if (
+          targetSettings?.friendRequestPolicy === "no_one" ||
+          (targetUser && isMinorUtc(targetUser.birthDate, now))
+        ) {
           return { ok: false, reason: "requests_disabled" };
         }
         const record = await tx.friendRequest.create({

@@ -30,11 +30,30 @@ export const IS_PUBLIC_KEY = "dv:isPublic";
 export const ALLOW_SUSPENDED_KEY = "dv:allowSuspended";
 export const REQUIRED_ROLES_KEY = "dv:requiredRoles";
 export const REQUIRE_MFA_KEY = "dv:requireMfa";
+export const REQUIRED_SCOPE_KEY = "dv:requiredScope";
+
+export type RestrictedFeatureScope = "chat" | "voice";
 
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 export const AllowSuspended = () => SetMetadata(ALLOW_SUSPENDED_KEY, true);
 export const Roles = (...roles: UserRole[]) => SetMetadata(REQUIRED_ROLES_KEY, roles);
 export const RequireMfa = () => SetMetadata(REQUIRE_MFA_KEY, true);
+export const RequireScope = (scope: RestrictedFeatureScope) =>
+  SetMetadata(REQUIRED_SCOPE_KEY, scope);
+
+/** Reusable server-side UTC scope-restriction check for HTTP guards and repositories. */
+export function isScopeRestricted(
+  user: { restrictedScope: string | null; restrictedUntil: Date | null },
+  scope: RestrictedFeatureScope,
+  now = new Date(),
+): boolean {
+  if (user.restrictedScope === null) return false;
+  const active =
+    user.restrictedUntil === null || user.restrictedUntil.getTime() > now.getTime();
+  if (!active) return false;
+  if (user.restrictedScope === "chat_and_voice") return true;
+  return user.restrictedScope === scope;
+}
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -238,6 +257,39 @@ export class RolesGuard implements CanActivate {
       });
     }
 
+    return true;
+  }
+}
+
+/**
+ * Blocks users with active `chat`, `voice`, or `chat_and_voice` moderation restrictions
+ * from accessing endpoints tagged with `@RequireScope("chat" | "voice")`.
+ */
+@Injectable()
+export class ScopeRestrictionGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const scope = this.reflector.getAllAndOverride<RestrictedFeatureScope | undefined>(
+      REQUIRED_SCOPE_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (!scope) return true;
+
+    const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const user = req.auth?.user;
+    if (!user) return true;
+
+    if (isScopeRestricted(user, scope, new Date())) {
+      throw new ApiException({
+        status: HttpStatus.FORBIDDEN,
+        code: scope === "chat" ? "CHAT_RESTRICTED" : "VOICE_RESTRICTED",
+        message:
+          scope === "chat"
+            ? "Messaging is temporarily restricted on your account."
+            : "Voice chat is temporarily restricted on your account.",
+      });
+    }
     return true;
   }
 }

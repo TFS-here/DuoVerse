@@ -4,6 +4,7 @@ import { hash, verify } from "@node-rs/argon2";
 const UID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export const MINIMUM_AGE_YEARS = 13;
+export const ADULT_AGE_YEARS = 18;
 
 /** Argon2id parameters aligned with OWASP baseline recommendations. */
 const ARGON2ID_OPTIONS = {
@@ -114,10 +115,24 @@ export function generatePlayerUid(): string {
   return `DV-${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
 }
 
-/** Server-side UTC minimum-age eligibility check (default 13+). */
-export function isEligibleAgeUtc(birthDateIso: string, now = new Date()): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDateIso);
-  if (!match) return false;
+function parseBirthDatePartsUtc(
+  birthDate: Date | string,
+): { year: number; month: number; day: number; dobMs: number } | null {
+  if (birthDate instanceof Date) {
+    if (Number.isNaN(birthDate.getTime())) return null;
+    return {
+      year: birthDate.getUTCFullYear(),
+      month: birthDate.getUTCMonth() + 1,
+      day: birthDate.getUTCDate(),
+      dobMs: Date.UTC(
+        birthDate.getUTCFullYear(),
+        birthDate.getUTCMonth(),
+        birthDate.getUTCDate(),
+      ),
+    };
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDate);
+  if (!match) return null;
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
@@ -128,14 +143,41 @@ export function isEligibleAgeUtc(birthDateIso: string, now = new Date()): boolea
     dob.getUTCMonth() !== month - 1 ||
     dob.getUTCDate() !== day
   ) {
-    return false;
+    return null;
   }
-  if (dob.getTime() > now.getTime()) return false;
+  return { year, month, day, dobMs: dob.getTime() };
+}
 
-  let age = now.getUTCFullYear() - year;
-  const monthDiff = now.getUTCMonth() + 1 - month;
-  if (monthDiff < 0 || (monthDiff === 0 && now.getUTCDate() < day)) {
+/** Calculates exact completed age in years using the server UTC clock (never exposed publicly). */
+export function calculateAgeUtc(birthDate: Date | string, now = new Date()): number | null {
+  const parts = parseBirthDatePartsUtc(birthDate);
+  if (!parts || parts.dobMs > now.getTime()) return null;
+
+  let age = now.getUTCFullYear() - parts.year;
+  const monthDiff = now.getUTCMonth() + 1 - parts.month;
+  if (monthDiff < 0 || (monthDiff === 0 && now.getUTCDate() < parts.day)) {
     age -= 1;
   }
-  return age >= MINIMUM_AGE_YEARS;
+  return age;
+}
+
+/** Returns true strictly for players aged < 18 using the server UTC clock. */
+export function isMinorUtc(birthDate: Date | string, now = new Date()): boolean {
+  const age = calculateAgeUtc(birthDate, now);
+  if (age === null) return true; // Fail closed if birthDate is invalid/future.
+  return age < ADULT_AGE_YEARS;
+}
+
+/**
+ * Latest birth date (inclusive, UTC `@db.Date`) that is guaranteed >= 18 years old at `now`.
+ * Used for database-level nickname discovery filtering without exposing birthDate.
+ */
+export function getAdultBirthDateCutoffUtc(now = new Date()): Date {
+  return new Date(Date.UTC(now.getUTCFullYear() - ADULT_AGE_YEARS, now.getUTCMonth(), now.getUTCDate()));
+}
+
+/** Server-side UTC minimum-age eligibility check (default 13+). */
+export function isEligibleAgeUtc(birthDateIso: string, now = new Date()): boolean {
+  const age = calculateAgeUtc(birthDateIso, now);
+  return age !== null && age >= MINIMUM_AGE_YEARS;
 }

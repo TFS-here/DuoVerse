@@ -8,6 +8,7 @@ import {
   EmailVerifiedGuard,
   OnboardingCompleteGuard,
   RolesGuard,
+  ScopeRestrictionGuard,
 } from "./auth.guards";
 import { AuthService } from "./auth.service";
 import { ConsoleEmailSenderService } from "./console-email-sender.service";
@@ -29,6 +30,7 @@ import { RedisSessionRevocationPublisher } from "./redis-session-revocation-publ
     EmailVerifiedGuard,
     OnboardingCompleteGuard,
     RolesGuard,
+    ScopeRestrictionGuard,
     { provide: AUTH_REPOSITORY, useExisting: PrismaAuthRepository },
     { provide: RATE_LIMITER, useExisting: RedisRateLimiterService },
     { provide: EMAIL_SENDER, useExisting: ConsoleEmailSenderService },
@@ -41,6 +43,7 @@ import { RedisSessionRevocationPublisher } from "./redis-session-revocation-publ
     EmailVerifiedGuard,
     OnboardingCompleteGuard,
     RolesGuard,
+    ScopeRestrictionGuard,
     CsrfOriginGuard,
     AUTH_REPOSITORY,
     SESSION_REVOCATION_PUBLISHER,

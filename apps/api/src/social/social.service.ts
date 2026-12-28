@@ -16,6 +16,10 @@ import { DEFAULT_AVATAR_CONFIG, RATE_LIMITER } from "../auth/auth.constants";
 import type { RateLimiter } from "../auth/auth.types";
 import { ApiException } from "../common/api-exception";
 import {
+  assertMinorPrivacyUpdateAllowed,
+  resolveEffectivePrivacy,
+} from "./privacy-policy";
+import {
   clampPageLimit,
   decodeCursor,
   DUO_COOLDOWN_MS,
@@ -332,7 +336,10 @@ export class SocialService {
       });
     }
 
-    const targetSettings = await this.repo.getPrivacySettings(target.uid);
+    const rawTargetSettings = await this.repo.getPrivacySettings(target.uid);
+    const targetSettings = target.birthDate
+      ? resolveEffectivePrivacy(rawTargetSettings, target.birthDate, now)
+      : rawTargetSettings;
     if (targetSettings.friendRequestPolicy === "no_one") {
       throw new ApiException({
         status: HttpStatus.FORBIDDEN,
@@ -936,14 +943,30 @@ export class SocialService {
 
   // ---------- Privacy & Notification Settings ----------
 
-  async getSettings(actorUid: string): Promise<SettingsDTO> {
-    return toSettingsDto(await this.repo.getPrivacySettings(actorUid));
+  async getSettings(actorUid: string, now = new Date()): Promise<SettingsDTO> {
+    const [settings, user] = await Promise.all([
+      this.repo.getPrivacySettings(actorUid),
+      this.repo.findUserByUid(actorUid),
+    ]);
+    const effective = user?.birthDate
+      ? resolveEffectivePrivacy(settings, user.birthDate, now)
+      : settings;
+    return toSettingsDto(effective);
   }
 
   async updateSettings(
     actorUid: string,
     patch: Partial<Omit<PrivacySettingsRecord, "userUid">>,
+    now = new Date(),
   ): Promise<SettingsDTO> {
-    return toSettingsDto(await this.repo.upsertPrivacySettings(actorUid, patch));
+    const user = await this.repo.findUserByUid(actorUid);
+    if (user?.birthDate) {
+      assertMinorPrivacyUpdateAllowed(patch, user.birthDate, now);
+    }
+    const updated = await this.repo.upsertPrivacySettings(actorUid, patch);
+    const effective = user?.birthDate
+      ? resolveEffectivePrivacy(updated, user.birthDate, now)
+      : updated;
+    return toSettingsDto(effective);
   }
 }

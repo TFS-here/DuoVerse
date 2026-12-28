@@ -2,6 +2,8 @@ import type { AvatarConfigDTO, UserRole } from "@duoverse/contracts";
 
 export type AuditOutcome = "success" | "failure" | "blocked";
 
+export type RestrictedScope = "chat" | "voice" | "chat_and_voice";
+
 export interface AuthUserRecord {
   id: string;
   uid: string;
@@ -17,7 +19,7 @@ export interface AuthUserRecord {
   suspendedAt: Date | null;
   suspendedUntil: Date | null;
   suspensionReason: string | null;
-  restrictedScope: "chat_and_voice" | null;
+  restrictedScope: RestrictedScope | null;
   restrictedUntil: Date | null;
   restrictionReason: string | null;
   mfaEnabled: boolean;
