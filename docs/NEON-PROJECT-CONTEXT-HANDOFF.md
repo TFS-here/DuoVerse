@@ -1,10 +1,29 @@
 # DuoVerse — Complete Project Context & Architecture Handoff (for Gemini Neon)
 
-**Prepared:** 2026-12-27  
+**Prepared:** 2026-12-27 *(Status updated 2026-12-28 after Gate 0 remote CI run `52312305611`)*  
 **Repository Root:** `D:\new web experiment\DuoVerse`  
 **Authoritative M13 Specification:** `docs/m13-risk-closure-and-final-decisions.md` (438 lines, 80,260 bytes)  
 **Document Purpose:** Primary, self-contained, evidence-based onboarding brief for an independent Principal Software Architect (Gemini Neon Web) with **zero** prior conversation history.  
-**Audit Mode:** Read-only repository inspection. No source code, Prisma schema, migrations, package manifests, or existing docs were modified to produce this report.
+**Audit Mode:** Original body produced as a read-only inspection on 2026-12-27; Gate 0 status addendum below added on 2026-12-28.
+
+---
+
+## Gate 0 Status Addendum (2026-12-28)
+
+- **Gate 0 Verdict:** **`GATE 0: ACCEPTED WITH DOCUMENTED NON-BLOCKING TEST GAPS`**
+- **Verified Baseline Commit:** `4cf8235ca2312c8bbb38212d1b7d69045e1f19ed` (`4cf8235`, branch `main` on private repo `https://github.com/TFS-here/DuoVerse`)
+- **CI Run:** `52312305611` — all 3 jobs passed (`quality-and-build`, `integration-tests` 11/11 PG 16 + Redis 7, `docker-api-smoke` with `/api/v1/health` + `/api/v1/health/ready` all 4 checks `ok: true`).
+- **Remediated in Gate 0:** `F-01`, `F-03`, `F-04`, `F-06`, `F-08`, `F-11`, `F-14`, `F-17` (details in `docs/gate-0-remediation-report.md`).
+- **M13 Authorization:** **M13.1 ONLY authorized** (M13.2, M13.3, M13.5, and M13.6 remain NOT STARTED).
+- **Important:** Do **NOT** claim all F-04, F-06, F-08, and F-14 acceptance clauses are fully proven. Documented missing tests:
+  - **F-04:** End-to-end `RedisSessionRevocationPublisher` → Redis Pub/Sub `CONTROL_DISCONNECT_CHANNEL` → `RealtimeGateway.forceDisconnectUser()` idle socket disconnect test; multi-session DB revocation assertion after `logoutAll`; auth-DB-error assertion in `realtime.security.spec.ts` `ok 23`.
+  - **F-06:** Actual Socket.IO connect-event-triggered delivery replay test; live PostgreSQL 12-attempt `ACK_TIMEOUT_EXHAUSTED` exhaustion loop.
+  - **F-08:** `main.ts` `bootstrap()` / `RedisIoAdapter.connectToRedis()` production failure test against unreachable Redis; `controlSub` disconnect (`setControlSubscribed(false)`) and reconnect/resubscription test.
+  - **F-14:** Live Redis 7 Lua test verifying invalid input returns and maps to `{ status: "invalid_input" }` in both `createRoomIfAbsent` and `casSaveRoom`; explicit no-retry call-count assertion (`calls === 1`) on retrying `RoomsService` callers.
+- **Mandatory Closure Gates (Not Waived):**
+  - Before **M13.3**: F-04 real Redis Pub/Sub disconnect integration test; F-06 actual Socket.IO reconnect-triggered delivery replay test; F-08 Redis control subscription disconnect/reconnect/resubscription test.
+  - Before **relevant M12 room changes & M13.5**: F-14 real Redis 7 Lua `invalid_input`-to-TypeScript mapping test including no-retry behavior for retrying callers.
+- *(Note: Mentions of "zero commits", "no `.github/` CI", "missing `packages/game-engines` in Dockerfile", and "unrun M11/M12 suites" in the preserved 2026-12-27 audit body below reflect the pre-Gate-0 snapshot.)*
 
 ---
 

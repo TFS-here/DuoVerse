@@ -1,8 +1,22 @@
 # Milestone 13 — Implementation Roadmap & Sub-Milestone Plan
 
-**Status:** Architecture Planning — Finalized Decisions Applied (NO implementation started)  
-**Date:** 2026-12-27  
+**Status:** Gate 0 Accepted with Documented Non-Blocking Test Gaps — **M13.1 Authorized Only** (M13.2, M13.3, M13.5, M13.6 NOT started)  
+**Date:** 2026-12-28 *(Baseline commit `4cf8235ca2312c8bbb38212d1b7d69045e1f19ed`, CI run `52312305611`)*  
 **Execution Principle:** Ship M13 incrementally in reviewable, testable sub-phases — messaging foundations first, real-time ACK delivery next, LiveKit voice separately — keeping mock mode working at every step.
+
+---
+
+## Gate 0 Status & Mandatory Closure Gates
+
+- **Gate 0 Verdict:** **`GATE 0: ACCEPTED WITH DOCUMENTED NON-BLOCKING TEST GAPS`** (all 3 jobs passed in GitHub Actions run `52312305611` on `4cf8235ca2312c8bbb38212d1b7d69045e1f19ed`, including Docker production smoke test and 11/11 PostgreSQL 16 + Redis 7 integration tests).
+- **Do NOT claim all F-04, F-06, F-08, and F-14 acceptance clauses are fully proven.** Preserved missing tests (see `docs/gate-0-remediation-report.md`):
+  - **F-04:** End-to-end `RedisSessionRevocationPublisher` → Redis Pub/Sub `CONTROL_DISCONNECT_CHANNEL` → `RealtimeGateway.forceDisconnectUser()` idle socket disconnect test; multi-session DB revocation assertion after `logoutAll`; auth-DB-error assertion in `realtime.security.spec.ts` `ok 23`.
+  - **F-06:** Actual Socket.IO connect-event-triggered delivery replay test; live PG 12-attempt `ACK_TIMEOUT_EXHAUSTED` exhaustion loop.
+  - **F-08:** `main.ts` `bootstrap()` / `RedisIoAdapter.connectToRedis()` production failure test; `controlSub` disconnect (`setControlSubscribed(false)`) and reconnect/resubscription restoration test.
+  - **F-14:** Live Redis 7 Lua `invalid_input` mapping test for `createRoomIfAbsent` & `casSaveRoom`; explicit no-retry call-count assertion (`calls === 1`) on retrying `RoomsService` callers.
+- **Mandatory Closure Gates (Not Waived):**
+  - **Before M13.3:** F-04 real Redis Pub/Sub disconnect integration test; F-06 actual Socket.IO reconnect-triggered delivery replay test; F-08 Redis control subscription disconnect & reconnect/resubscription test.
+  - **Before relevant M12 room changes & M13.5:** F-14 real Redis 7 Lua `invalid_input`-to-TypeScript mapping test including no-retry behavior for retrying callers.
 
 ---
 

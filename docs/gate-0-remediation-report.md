@@ -2,12 +2,51 @@
 
 **Date:** 2026-12-28  
 **Scope:** Gate 0 Pre-M13 Baseline & Infrastructure Gate (`F-01`, `F-03`, `F-04`, `F-06`, `F-08`, `F-11`, `F-14`, `F-17`).  
-**M13 Status:** **NOT STARTED** (zero M13.1, messaging, or LiveKit code/migrations/SDKs added).  
+**M13 Status:** **M13.1 AUTHORIZED ONLY** (M13.2, M13.3 realtime delivery, M13.5 LiveKit voice, and M13.6 voice client remain NOT STARTED).  
 **Authoritative M13 Docs:** Unmodified (`docs/m13-risk-closure-and-final-decisions.md` untouched).
 
 ---
 
-## Gate 0 Verdict: **BLOCKED** *(Live Infrastructure Verification Pending)*
+## Gate 0 Status Update: **ACCEPTED WITH DOCUMENTED NON-BLOCKING TEST GAPS**
+
+- **Verified baseline commit:** `4cf8235ca2312c8bbb38212d1b7d69045e1f19ed` (`4cf8235`)
+- **GitHub Actions run:** `52312305611` (`https://github.com/TFS-here/DuoVerse/actions/runs/52312305611`) — **all 3 jobs passed** (`quality-and-build`, `integration-tests`, `docker-api-smoke`).
+- **Verified live executions:**
+  - `docker build -f apps/api/Dockerfile -t duoverse-api:ci .` succeeded; API container started in `NODE_ENV=production` against PostgreSQL 16 and Redis 7 (`--appendonly yes --maxmemory-policy noeviction`); `/api/v1/health` returned `200 ok` and `/api/v1/health/ready` returned `200 ready` (`database`, `redis`, `socketioAdapter`, `controlChannel` all `ok: true`).
+  - `prisma migrate deploy` applied all 7 committed migrations cleanly; all 9 raw SQL partial-index / CHECK / FK `RESTRICT` assertions passed.
+  - Real integration suites passed: **11 / 11** (`0 failed`, `0 skipped` — `social.postgres.integration.spec.js`: 7/7; `realtime.infra.integration.spec.js`: 4/4 incl. live 620-room cursor-complete `SCAN` and PG `refundAttempt`).
+  - Unit & build checks passed: `contracts` 6/6, `game-engines` 20/20, `api` unit 33/33, frontend root unit 35/35, Next.js build 34/34 static pages.
+- **Note on historical section below:** The initial `BLOCKED` section below preserves the pre-push local Windows snapshot prior to remote CI verification on `TFS-here/DuoVerse`.
+- **Important:** Do **NOT** claim that all F-04, F-06, F-08, and F-14 acceptance clauses are fully proven.
+
+### Documented Missing Acceptance Tests (Exact Evidence-Check List)
+
+1. **F-04 — Socket Session Revocation:**
+   - Missing end-to-end `RedisSessionRevocationPublisher` → Redis Pub/Sub `CONTROL_DISCONNECT_CHANNEL` → `RealtimeGateway.forceDisconnectUser()` test disconnecting an idle active Socket.IO session on logout.
+   - Missing multi-session DB revocation assertion (`findActiveSessionByTokenHash(...) === null`) after `logoutAll` in `auth.security.spec.ts` (`ok 4` checks the published event only).
+   - Missing auth-DB-error assertion in `realtime.security.spec.ts` `ok 23` (title references `auth DB errors`, body does not throw from `findActiveSessionByTokenHash`).
+2. **F-06 — Offline Outbox Retry:**
+   - Missing actual Socket.IO connect-event-triggered delivery replay test (`ok 21`/`ok 24` invoke `relay.dispatchForRecipient()` directly).
+   - Live PostgreSQL integration test `ok 1` exercises a single terminal `markOutboxRetry` call rather than a 12-attempt `ACK_TIMEOUT_EXHAUSTED` exhaustion loop (the 12-attempt loop currently runs against `InMemoryGamesRepo` in `ok 21`).
+3. **F-08 — Production Redis Adapter:**
+   - Missing test invoking `main.ts` `bootstrap()` or `RedisIoAdapter.connectToRedis()` against an unreachable Redis URL in `NODE_ENV=production` (`ok 10` tests the `createIOServer()` guard only).
+   - Missing test proving `controlSub` disconnect sets `controlChannel` unhealthy (`setControlSubscribed(false)`) and Redis reconnect restores subscription (`subscribeControlChannel()`).
+4. **F-14 — Lua `invalid_input`:**
+   - Missing live Redis 7 Lua test verifying invalid input (e.g., `ttlSeconds <= 0` or invalid JSON) returns and maps to `{ status: "invalid_input" }` in both `RedisRealtimeKvStore.createRoomIfAbsent()` and `RedisRealtimeKvStore.casSaveRoom()` (`ok 25` stubs `kv.casSaveRoom` directly).
+   - Missing explicit no-retry call-count assertion (`calls === 1`) on retrying `RoomsService` callers (`rooms.service.ts` lines 479, 912, 1012); `ok 25` tests non-retrying `selectGame` only.
+
+### Mandatory Regression Gates (Closure Tasks — Not Waived)
+
+- **Required before M13.3:**
+  - **F-04:** Real Redis Pub/Sub publisher-to-active-Socket.IO-disconnect integration test.
+  - **F-06:** Actual Socket.IO reconnect-triggered delivery replay test.
+  - **F-08:** Redis control subscription disconnect and reconnect/resubscription test.
+- **Required before relevant M12 room changes and M13.5:**
+  - **F-14:** Real Redis 7 Lua `invalid_input`-to-TypeScript mapping test, including no-retry behavior for retrying callers.
+
+---
+
+## Initial Pre-Push Snapshot — Gate 0 Verdict: **BLOCKED** *(Superseded by Remote CI Run `52312305611` Above)*
 
 All **8** Gate 0 findings have been remediated in code, schema reconciliation, regression tests, `.gitignore`, GitHub Actions CI (`.github/workflows/ci.yml`), and local Git baseline commit. Every local check (Prisma validate/generate, workspace builds, unit tests, strict integration-spec typecheck, ESLint, Next.js production build) passed with exit code `0`.
 
