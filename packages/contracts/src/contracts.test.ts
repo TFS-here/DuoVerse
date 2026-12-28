@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ApiErrorCodeSchema,
   ApiErrorEnvelopeSchema,
+  CreateReportRequestSchema,
   CursorPaginationQuerySchema,
   MatchActionCommandSchema,
   MatchEndedAckSchema,
   MatchEndedDeliveryEnvelopeSchema,
+  MessageBodySchema,
+  MessageDeliveredAckBatchSchema,
+  MessageDeliveredAckSchema,
+  MessageKindSchema,
   PublicMemoryCardSchema,
   RoomChatSendCommandSchema,
   RoomCodeSchema,
   RoomReadyCommandSchema,
+  SendMessageRequestSchema,
   SettingsSchema,
   UidSchema,
   UpdateProfileRequestSchema,
@@ -194,6 +201,120 @@ test("MatchEndedDeliveryEnvelopeSchema and MatchEndedAckSchema enforce strict co
   );
   assert.equal(
     MatchEndedAckSchema.safeParse({ eventId, deliveryAttemptId: "bad-id" }).success,
+    false,
+  );
+});
+
+test("M13.1 contracts enforce new error codes, text-only kind, Decision 4 Unicode bounds, strict batch ACK, and report messageIds", () => {
+  assert.equal(ApiErrorCodeSchema.safeParse("PRIVACY_POLICY_RESTRICTED").success, true);
+  assert.equal(ApiErrorCodeSchema.safeParse("REVOCATION_IN_PROGRESS").success, true);
+
+  // Decision 1: text-only message kind
+  assert.equal(MessageKindSchema.safeParse("text").success, true);
+  assert.equal(MessageKindSchema.safeParse("sticker").success, false);
+  assert.equal(MessageKindSchema.safeParse("image").success, false);
+  assert.equal(MessageKindSchema.safeParse("voice_note").success, false);
+
+  // Decision 4: 1..500 graphemes, <= 2,000 code points, <= 8,000 UTF-8 bytes
+  assert.equal(MessageBodySchema.safeParse("   ").success, false);
+  assert.equal(MessageBodySchema.safeParse("a".repeat(500)).success, true);
+  assert.equal(MessageBodySchema.safeParse("a".repeat(501)).success, false);
+
+  // Complex Bangla combining conjuncts + emoji ZWJ sequence within bounds
+  const banglaWord = "ক্ষ্ম"; // 1 grapheme, 5 code points
+  const familyEmoji = "👨\u200d👩\u200d👧\u200d👦"; // 1 grapheme, 7 code points, 25 UTF-8 bytes
+  assert.equal(MessageBodySchema.safeParse(`হ্যালো ${banglaWord} ${familyEmoji}`).success, true);
+
+  // 400 x 5-code-point Bangla conjunct = 400 graphemes (<= 500), 2,000 code points (<= 2,000), 5,600 bytes (<= 8,000) -> PASS
+  assert.equal(MessageBodySchema.safeParse(banglaWord.repeat(400)).success, true);
+  // 401 x 5-code-point Bangla conjunct = 401 graphemes (<= 500), 2,005 code points (> 2,000) -> REJECT
+  assert.equal(MessageBodySchema.safeParse(banglaWord.repeat(401)).success, false);
+  // 321 x 25-byte family emoji = 321 graphemes (<= 500), 2,247 code points (> 2,000) and 8,025 bytes (> 8,000) -> REJECT
+  assert.equal(MessageBodySchema.safeParse(familyEmoji.repeat(321)).success, false);
+
+  assert.equal(
+    SendMessageRequestSchema.safeParse({
+      body: "Hello!",
+      idempotencyKey: "11111111-1111-4111-8111-111111111111",
+    }).success,
+    true,
+  );
+  assert.equal(
+    SendMessageRequestSchema.safeParse({
+      kind: "sticker",
+      body: "Hello!",
+      idempotencyKey: "11111111-1111-4111-8111-111111111111",
+    }).success,
+    false,
+  );
+
+  // Strict single & batch ACKs
+  assert.equal(
+    MessageDeliveredAckSchema.safeParse({
+      eventId: "msg-new:abc:DV-ALCE-2345",
+      deliveryAttemptId: "22222222-2222-4222-8222-222222222222",
+    }).success,
+    true,
+  );
+  assert.equal(
+    MessageDeliveredAckSchema.safeParse({
+      eventId: "msg-new:abc:DV-ALCE-2345",
+      deliveryAttemptId: "22222222-2222-4222-8222-222222222222",
+      leaseToken: "33333333-3333-4333-8333-333333333333",
+    }).success,
+    false,
+  );
+
+  const batch = MessageDeliveredAckBatchSchema.safeParse({
+    conversationId: "11111111-1111-4111-8111-111111111111",
+    messageSeqs: [5, 2, 5, 1, 3],
+  });
+  assert.equal(batch.success, true);
+  if (batch.success) {
+    assert.deepEqual(batch.data.messageSeqs, [1, 2, 3, 5]);
+  }
+  assert.equal(
+    MessageDeliveredAckBatchSchema.safeParse({
+      conversationId: "11111111-1111-4111-8111-111111111111",
+      messageSeqs: [],
+    }).success,
+    false,
+  );
+  assert.equal(
+    MessageDeliveredAckBatchSchema.safeParse({
+      conversationId: "11111111-1111-4111-8111-111111111111",
+      messageSeqs: Array.from({ length: 51 }, (_, i) => i + 1),
+    }).success,
+    false,
+  );
+  assert.equal(
+    MessageDeliveredAckBatchSchema.safeParse({
+      conversationId: "11111111-1111-4111-8111-111111111111",
+      messageSeqs: [1],
+      recipientUid: "DV-ALCE-2345",
+    }).success,
+    false,
+  );
+
+  // Report optional messageIds
+  assert.equal(
+    CreateReportRequestSchema.safeParse({
+      targetUid: "DV-ALCE-2345",
+      reason: "harassment",
+      note: "Unwanted message",
+      messageIds: ["11111111-1111-4111-8111-111111111111"],
+    }).success,
+    true,
+  );
+  assert.equal(
+    CreateReportRequestSchema.safeParse({
+      targetUid: "DV-ALCE-2345",
+      reason: "harassment",
+      messageIds: Array.from(
+        { length: 11 },
+        (_, i) => `11111111-1111-4111-8111-1111111111${String(i).padStart(2, "0")}`,
+      ),
+    }).success,
     false,
   );
 });

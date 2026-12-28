@@ -22,6 +22,8 @@ export const CreateReportRequestSchema = z
     reason: ReportReasonSchema,
     note: z.string().trim().max(500).default(""),
     alsoBlock: z.boolean().default(false),
+    /** Optional participant-verified message UUID snapshots (max 10; wired in M13.2). */
+    messageIds: z.array(z.string().uuid()).max(10).optional(),
   })
   .strict();
 
