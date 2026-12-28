@@ -142,7 +142,7 @@ export type AcceptDuoResult =
 
 export type SubmitReportAtomicResult =
   | { ok: true; report: ReportRecord }
-  | { ok: false; reason: "duplicate_recent" };
+  | { ok: false; reason: "duplicate_recent" | "message_not_found" };
 
 export type MarkReadResult = "updated" | "already_read" | "not_found";
 
@@ -255,6 +255,7 @@ export interface SocialRepository {
     reason: ReportReason;
     note: string;
     alsoBlock: boolean;
+    messageIds?: string[];
     dedupeSince: Date;
     now: Date;
     cooldownUntil: Date;

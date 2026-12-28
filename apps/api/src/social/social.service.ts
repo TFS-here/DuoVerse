@@ -829,7 +829,13 @@ export class SocialService {
 
   async submitReport(
     actorUid: string,
-    input: { targetUid: string; reason: ReportReason; note: string; alsoBlock: boolean },
+    input: {
+      targetUid: string;
+      reason: ReportReason;
+      note: string;
+      alsoBlock: boolean;
+      messageIds?: string[];
+    },
     requestId = "unknown",
   ): Promise<MyReportDTO> {
     await this.enforceLimit(
@@ -860,12 +866,20 @@ export class SocialService {
       reason: input.reason,
       note: input.note.trim(),
       alsoBlock: input.alsoBlock,
+      messageIds: input.messageIds,
       dedupeSince: new Date(now.getTime() - REPORT_DEDUPE_WINDOW_MS),
       now,
       cooldownUntil: new Date(now.getTime() + DUO_COOLDOWN_MS),
       requestId,
     });
     if (!res.ok) {
+      if (res.reason === "message_not_found") {
+        throw new ApiException({
+          status: HttpStatus.NOT_FOUND,
+          code: "NOT_FOUND",
+          message: "One or more referenced messages were not found.",
+        });
+      }
       throw new ApiException({
         status: HttpStatus.TOO_MANY_REQUESTS,
         code: "DUPLICATE_REPORT_RECENT",

@@ -733,11 +733,15 @@ export class PrismaSocialRepository implements SocialRepository {
     reason: ReportRecord["reason"];
     note: string;
     alsoBlock: boolean;
+    messageIds?: string[];
     dedupeSince: Date;
     now: Date;
     cooldownUntil: Date;
     requestId: string;
   }): Promise<SubmitReportAtomicResult> {
+    const [low, high] = orderUidPair(input.reporterUid, input.targetUid);
+    const uniqueMessageIds = input.messageIds ? [...new Set(input.messageIds)] : [];
+
     return this.prisma.$transaction(async (tx) => {
       await lockUidPair(tx, input.reporterUid, input.targetUid);
       const recent = await tx.report.findFirst({
@@ -750,6 +754,21 @@ export class PrismaSocialRepository implements SocialRepository {
       });
       if (recent) return { ok: false, reason: "duplicate_recent" };
 
+      let verifiedMessages: Array<{ id: string; conversationId: string; body: string }> = [];
+      if (uniqueMessageIds.length > 0) {
+        const rows = await tx.message.findMany({
+          where: {
+            id: { in: uniqueMessageIds },
+            conversation: { userLowUid: low, userHighUid: high },
+          },
+          select: { id: true, conversationId: true, body: true },
+        });
+        if (rows.length !== uniqueMessageIds.length) {
+          return { ok: false, reason: "message_not_found" };
+        }
+        verifiedMessages = rows;
+      }
+
       const report = await tx.report.create({
         data: {
           reporterUid: input.reporterUid,
@@ -759,13 +778,29 @@ export class PrismaSocialRepository implements SocialRepository {
           createdAt: input.now,
         },
       });
+      if (verifiedMessages.length > 0) {
+        await tx.reportMessageRef.createMany({
+          data: verifiedMessages.map((m) => ({
+            reportId: report.id,
+            messageId: m.id,
+            conversationId: m.conversationId,
+            bodySnapshot: m.body,
+            createdAt: input.now,
+          })),
+          skipDuplicates: true,
+        });
+      }
       await tx.socialAuditEvent.create({
         data: {
           actorUid: input.reporterUid,
           targetUid: input.targetUid,
           eventType: "report_submitted",
           requestId: input.requestId,
-          metadata: { reason: input.reason, alsoBlock: input.alsoBlock },
+          metadata: {
+            reason: input.reason,
+            alsoBlock: input.alsoBlock,
+            messageRefCount: verifiedMessages.length,
+          },
           createdAt: input.now,
         },
       });
