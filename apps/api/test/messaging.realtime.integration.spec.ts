@@ -853,7 +853,14 @@ test(
         // emitSync could NEVER have executed strictly after blockPlayer committed!
         assert.ok(emitTs <= blockCommitTs, "emitSync must never run after blockPlayer commits");
       } else {
-        assert.equal(relayOutcome.outcome, "suppressed_by_block");
+        // When blockPlayer wins L1 first, txSuppressPendingOutboxForPair already marks the row
+        // failed/SUPPRESSED_BY_BLOCK and nulls lease metadata, so the relay returns skipped_stale_lease
+        // (or suppressed_by_block if a block row existed before suppression updated the outbox row).
+        assert.ok(
+          relayOutcome.outcome === "suppressed_by_block" ||
+            relayOutcome.outcome === "skipped_stale_lease",
+          `unexpected relay outcome: ${relayOutcome.outcome}`,
+        );
         assert.equal(emitTs, null);
       }
       const finalRaceRow = await prisma.messageDeliveryOutbox.findUniqueOrThrow({
