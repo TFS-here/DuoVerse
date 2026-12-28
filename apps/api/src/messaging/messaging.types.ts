@@ -65,7 +65,13 @@ export type OpenConversationResult =
     }
   | {
       ok: false;
-      reason: "self_target" | "not_found" | "blocked" | "not_friends" | "chat_restricted";
+      reason:
+        | "self_target"
+        | "not_found"
+        | "sender_suspended"
+        | "blocked"
+        | "not_friends"
+        | "chat_restricted";
     };
 
 export interface PersistMessageInput {
@@ -89,6 +95,7 @@ export type PersistMessageResult =
       ok: false;
       reason:
         | "not_found"
+        | "sender_suspended"
         | "blocked"
         | "not_friends"
         | "chat_restricted"

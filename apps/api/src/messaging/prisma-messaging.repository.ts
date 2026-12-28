@@ -6,8 +6,7 @@ import { lockUidPair, txIsBlockedEitherWay } from "../social/prisma-social.repos
 import { clampPageLimit, isUserCurrentlySuspended, orderUidPair } from "../social/social.constants";
 import {
   buildMessageOutboxEventId,
-  isValidMessageBodyBounds,
-  sanitizeMessageBody,
+  validateMessageBodyForPersistence,
 } from "./messaging.constants";
 import type {
   ConversationParticipantRecord,
@@ -145,11 +144,17 @@ export class PrismaMessagingRepository implements MessagingRepository {
         }),
       ]);
 
-      if (!actorUser || !peerUser || isUserCurrentlySuspended(peerUser, now)) {
+      if (!actorUser) {
         return { ok: false, reason: "not_found" };
+      }
+      if (isUserCurrentlySuspended(actorUser, now)) {
+        return { ok: false, reason: "sender_suspended" };
       }
       if (await txIsBlockedEitherWay(tx, low, high)) {
         return { ok: false, reason: "blocked" };
+      }
+      if (!peerUser || isUserCurrentlySuspended(peerUser, now)) {
+        return { ok: false, reason: "not_found" };
       }
       const friendship = await tx.friendship.findUnique({
         where: { userLowUid_userHighUid: { userLowUid: low, userHighUid: high } },
@@ -273,10 +278,11 @@ export class PrismaMessagingRepository implements MessagingRepository {
     if ((input.kind ?? "text") !== "text") {
       return { ok: false, reason: "validation_error" };
     }
-    const sanitized = sanitizeMessageBody(input.body);
-    if (!isValidMessageBodyBounds(sanitized)) {
+    const bodyCheck = validateMessageBodyForPersistence(input.body);
+    if (!bodyCheck.ok) {
       return { ok: false, reason: "validation_error" };
     }
+    const sanitized = bodyCheck.value;
 
     // Non-locking pre-read: immutable routing keys only
     const routing = await this.prisma.conversation.findUnique({
@@ -295,14 +301,33 @@ export class PrismaMessagingRepository implements MessagingRepository {
       // L1: Canonical ordered pair lock
       await lockUidPair(tx, routing.userLowUid, routing.userHighUid);
 
-      const sender = await tx.user.findUnique({
-        where: { uid: input.senderUid },
-        select: { restrictedScope: true, restrictedUntil: true },
-      });
+      const [sender, peer] = await Promise.all([
+        tx.user.findUnique({
+          where: { uid: input.senderUid },
+          select: {
+            suspendedAt: true,
+            suspendedUntil: true,
+            restrictedScope: true,
+            restrictedUntil: true,
+          },
+        }),
+        tx.user.findUnique({
+          where: { uid: recipientUid },
+          select: { suspendedAt: true, suspendedUntil: true },
+        }),
+      ]);
       if (!sender) return { ok: false, reason: "not_found" };
+      if (isUserCurrentlySuspended(sender, input.now)) {
+        return { ok: false, reason: "sender_suspended" };
+      }
 
+      // Check bidirectional block BEFORE peer availability/suspension so blocked senders
+      // cannot infer peer suspension state. Both unavailable & suspended peers return uniform `not_found`.
       if (await txIsBlockedEitherWay(tx, routing.userLowUid, routing.userHighUid)) {
         return { ok: false, reason: "blocked" };
+      }
+      if (!peer || isUserCurrentlySuspended(peer, input.now)) {
+        return { ok: false, reason: "not_found" };
       }
       const friendship = await tx.friendship.findUnique({
         where: {
