@@ -5,7 +5,7 @@
 //   - Ordered pairs: friendships_ordered_pair_check, duo_relationships_ordered_pair_check (user_low_uid < user_high_uid)
 //   - No self-target: friend_requests_no_self_check, duo_requests_no_self_check, block_relationships_no_self_check,
 //                     reports_no_self_check, room_invites_no_self_check
-//   - Partial unique indexes: friend_requests_pending_pair_key, duo_requests_pending_pair_key, room_invites_pending_pair_key
+//   - Partial unique indexes: friend_requests_pending_pair_key, duo_requests_pending_pair_key, room_invites_pending_pair_room_key
 //   - Numeric CHECKs: matches.move_count >= 0, match_players.seat IN (1, 2), match_players.score >= 0,
 //                     match_players.xp_awarded >= 0, player_game_stats.{wins,draws,losses} >= 0,
 //                     daily_quest_progress.{progress,xp_reward} >= 0 & target > 0, match_ended_outbox.attempts >= 0

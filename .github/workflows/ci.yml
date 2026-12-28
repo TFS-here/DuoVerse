@@ -121,7 +121,7 @@ jobs:
             BEGIN
               ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'friend_requests_pending_pair_key'), 'Missing friend_requests_pending_pair_key';
               ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'duo_requests_pending_pair_key'), 'Missing duo_requests_pending_pair_key';
-              ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'room_invites_pending_pair_key'), 'Missing room_invites_pending_pair_key';
+              ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'room_invites_pending_pair_room_key'), 'Missing room_invites_pending_pair_room_key';
               ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'notifications_recipient_cursor_idx'), 'Missing notifications_recipient_cursor_idx';
               ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'reports_reporter_cursor_idx'), 'Missing reports_reporter_cursor_idx';
               ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'match_ended_outbox_status_created_at_idx'), 'Missing match_ended_outbox_status_created_at_idx';
