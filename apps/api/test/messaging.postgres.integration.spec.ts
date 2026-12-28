@@ -448,3 +448,191 @@ test(
     }
   },
 );
+
+test(
+  "M13.1 PG alignment: suspended sender/peer checks, block-before-suspension oracle guard, interleaved turns, concurrent send-vs-read, outbox rollback & seq cursor pagination",
+  { skip: !shouldRun },
+  async () => {
+    const prisma = new PrismaClient();
+    const social = new PrismaSocialRepository(prisma as unknown as PrismaService);
+    const messaging = new PrismaMessagingRepository(prisma as unknown as PrismaService);
+    const now = new Date();
+
+    try {
+      await cleanupM131Users(prisma);
+      await seedAdultsAndFriends(prisma, social, now);
+
+      const opened = await messaging.openConversation(UIDS[0], UIDS[1], now);
+      assert.equal(opened.ok, true);
+      if (!opened.ok) return;
+      const convId = opened.conversation.id;
+
+      // 1. Interleaved turns (A->B, B->A, A->B): recipient own messages do NOT inflate unread or stall contiguous gap!
+      const m1 = await messaging.persistMessage({
+        conversationId: convId,
+        senderUid: UIDS[0],
+        body: "Turn 1 from A",
+        clientIdempotencyKey: randomUUID(),
+        now,
+      });
+      const m2 = await messaging.persistMessage({
+        conversationId: convId,
+        senderUid: UIDS[1],
+        body: "Reply from B",
+        clientIdempotencyKey: randomUUID(),
+        now: new Date(now.getTime() + 10),
+      });
+      const m3 = await messaging.persistMessage({
+        conversationId: convId,
+        senderUid: UIDS[0],
+        body: "Turn 3 from A",
+        clientIdempotencyKey: randomUUID(),
+        now: new Date(now.getTime() + 20),
+      });
+      assert.ok(m1.ok && m2.ok && m3.ok);
+      if (!m1.ok || !m2.ok || !m3.ok) return;
+
+      const partB = await prisma.conversationParticipant.findUniqueOrThrow({
+        where: { conversationId_userUid: { conversationId: convId, userUid: UIDS[1] } },
+      });
+      assert.equal(partB.unreadCount, 2); // Only A's messages (seq 1 & 3), NOT B's own seq 2!
+
+      await prisma.message.updateMany({
+        where: { id: { in: [m1.message.id, m3.message.id] } },
+        data: { deliveredAt: now },
+      });
+      const contiguousB = await prisma.$transaction((tx) =>
+        computeNextContiguousDeliveredSeq(tx, convId, UIDS[1], 0n),
+      );
+      assert.equal(contiguousB, 3n); // B's undelivered own message seq 2 must NOT create a false gap!
+
+      // 2. Concurrent persistMessage() vs markConversationRead() keeps exact unreadCount
+      await Promise.all([
+        messaging.persistMessage({
+          conversationId: convId,
+          senderUid: UIDS[0],
+          body: "Conc 1",
+          clientIdempotencyKey: randomUUID(),
+          now: new Date(now.getTime() + 30),
+        }),
+        messaging.persistMessage({
+          conversationId: convId,
+          senderUid: UIDS[0],
+          body: "Conc 2",
+          clientIdempotencyKey: randomUUID(),
+          now: new Date(now.getTime() + 31),
+        }),
+        messaging.markConversationRead(convId, UIDS[1], m1.message.id, new Date(now.getTime() + 32)),
+        messaging.markConversationRead(convId, UIDS[1], m3.message.id, new Date(now.getTime() + 33)),
+      ]);
+      const afterConcPartB = await prisma.conversationParticipant.findUniqueOrThrow({
+        where: { conversationId_userUid: { conversationId: convId, userUid: UIDS[1] } },
+      });
+      const expectedUnread = await prisma.message.count({
+        where: {
+          conversationId: convId,
+          senderUid: { not: UIDS[1] },
+          seq: { gt: afterConcPartB.lastReadSeq },
+        },
+      });
+      assert.equal(afterConcPartB.unreadCount, expectedUnread);
+
+      // 3. Atomic rollback when message_delivery_outbox insert fails (zero orphan message or bumped lastSeq)
+      const beforeConv = await prisma.conversation.findUniqueOrThrow({ where: { id: convId } });
+      const beforeCount = await prisma.message.count({ where: { conversationId: convId } });
+      await prisma.$executeRawUnsafe(`
+        CREATE OR REPLACE FUNCTION dv_test_fail_msg_outbox() RETURNS trigger AS $$
+        BEGIN
+          IF NEW.conversation_id = '${convId}'::uuid THEN
+            RAISE EXCEPTION 'simulated outbox failure' USING ERRCODE = '23514';
+          END IF;
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE TRIGGER dv_trg_fail_msg_outbox
+        BEFORE INSERT ON message_delivery_outbox
+        FOR EACH ROW EXECUTE FUNCTION dv_test_fail_msg_outbox();
+      `);
+      try {
+        await assert.rejects(() =>
+          messaging.persistMessage({
+            conversationId: convId,
+            senderUid: UIDS[0],
+            body: "Must roll back completely",
+            clientIdempotencyKey: randomUUID(),
+            now: new Date(now.getTime() + 40),
+          }),
+        );
+      } finally {
+        await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS dv_trg_fail_msg_outbox ON message_delivery_outbox;`);
+        await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS dv_test_fail_msg_outbox();`);
+      }
+      const afterConv = await prisma.conversation.findUniqueOrThrow({ where: { id: convId } });
+      const afterCount = await prisma.message.count({ where: { conversationId: convId } });
+      assert.equal(afterCount, beforeCount);
+      assert.equal(afterConv.lastSeq, beforeConv.lastSeq);
+      assert.equal(afterConv.lastMessageId, beforeConv.lastMessageId);
+
+      // 4. listMessagesBySeqCursor(): descending seq order, multi-page pagination, non-participant = null
+      const page1 = await messaging.listMessagesBySeqCursor(convId, UIDS[0], 2);
+      assert.ok(page1);
+      assert.deepEqual(
+        page1.items.map((m) => Number(m.seq)),
+        [5, 4],
+      );
+      assert.equal(page1.nextBeforeSeq, 4n);
+      const page2 = await messaging.listMessagesBySeqCursor(convId, UIDS[0], 2, page1.nextBeforeSeq ?? undefined);
+      assert.ok(page2);
+      assert.deepEqual(
+        page2.items.map((m) => Number(m.seq)),
+        [3, 2],
+      );
+      assert.equal(page2.nextBeforeSeq, 2n);
+      const page3 = await messaging.listMessagesBySeqCursor(convId, UIDS[0], 2, page2.nextBeforeSeq ?? undefined);
+      assert.ok(page3);
+      assert.deepEqual(
+        page3.items.map((m) => Number(m.seq)),
+        [1],
+      );
+      assert.equal(page3.nextBeforeSeq, null);
+      assert.equal(await messaging.listMessagesBySeqCursor(convId, UIDS[2], 10), null);
+
+      // 5. Suspended peer returns uniform `not_found`; suspended sender returns `sender_suspended`;
+      //    blocked sender gets `blocked` BEFORE peer suspension check (no suspension oracle!).
+      await prisma.user.update({ where: { uid: UIDS[1] }, data: { suspendedAt: now, suspendedUntil: null } });
+      const sendToSuspended = await messaging.persistMessage({
+        conversationId: convId,
+        senderUid: UIDS[0],
+        body: "To suspended peer",
+        clientIdempotencyKey: randomUUID(),
+        now,
+      });
+      assert.deepEqual(sendToSuspended, { ok: false, reason: "not_found" });
+
+      const sendFromSuspended = await messaging.persistMessage({
+        conversationId: convId,
+        senderUid: UIDS[1],
+        body: "From suspended sender",
+        clientIdempotencyKey: randomUUID(),
+        now,
+      });
+      assert.deepEqual(sendFromSuspended, { ok: false, reason: "sender_suspended" });
+
+      await social.createBlockAndCleanup(UIDS[0], UIDS[1], now, new Date(now.getTime() + 86_400_000));
+      const sendWhileBlockedAndSuspended = await messaging.persistMessage({
+        conversationId: convId,
+        senderUid: UIDS[0],
+        body: "Blocked and peer suspended",
+        clientIdempotencyKey: randomUUID(),
+        now,
+      });
+      assert.deepEqual(sendWhileBlockedAndSuspended, { ok: false, reason: "blocked" });
+      assert.equal(await messaging.listMessagesBySeqCursor(convId, UIDS[0], 10), null);
+    } finally {
+      await cleanupM131Users(prisma);
+      await prisma.$disconnect();
+    }
+  },
+);
