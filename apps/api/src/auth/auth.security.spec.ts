@@ -449,8 +449,15 @@ test("logout, CSRF/Origin checks, suspended/unverified guards, and RBAC + MFA en
     { email: "bob@example.com", password: "Password123!" },
     meta,
   );
+  const loginDevice2 = await service.login(
+    { email: "bob@example.com", password: "Password123!" },
+    meta,
+  );
   const authCtx2 = (await repo.findActiveSessionByTokenHash(sha256Hex(loginAgain.sessionToken), new Date()))!;
-  await service.logoutAll(authCtx2, meta);
+  const logoutAllRes = await service.logoutAll(authCtx2, meta);
+  assert.equal(logoutAllRes.revokedCount, 2);
+  assert.equal(await repo.findActiveSessionByTokenHash(sha256Hex(loginAgain.sessionToken), new Date()), null);
+  assert.equal(await repo.findActiveSessionByTokenHash(sha256Hex(loginDevice2.sessionToken), new Date()), null);
   assert.deepEqual(revocations.events[revocations.events.length - 1], {
     uid: authCtx2.user.uid,
     reason: "logout",

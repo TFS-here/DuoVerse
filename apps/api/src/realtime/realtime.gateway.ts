@@ -112,6 +112,7 @@ export class RealtimeGateway
   private readonly allowedOrigins: Set<string>;
   private readonly controlSub: Redis;
   private controlRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private controlSubscribeInFlight: Promise<void> | null = null;
   private destroyed = false;
 
   constructor(
@@ -136,9 +137,16 @@ export class RealtimeGateway
       retryStrategy: (times) => (this.destroyed ? null : Math.min(times * 250, 5_000)),
     });
     this.controlSub.on("ready", () => {
+      if (this.controlRetryTimer) {
+        clearTimeout(this.controlRetryTimer);
+        this.controlRetryTimer = null;
+      }
       if (this.env.NODE_ENV !== "test" && !this.destroyed) {
         void this.subscribeControlChannel();
       }
+    });
+    this.controlSub.on("reconnecting", () => {
+      this.infraStatus.setControlSubscribed(false);
     });
     this.controlSub.on("close", () => {
       this.infraStatus.setControlSubscribed(false);
@@ -186,14 +194,29 @@ export class RealtimeGateway
   }
 
   private async subscribeControlChannel(): Promise<void> {
-    try {
-      await this.controlSub.subscribe(CONTROL_DISCONNECT_CHANNEL);
-      this.infraStatus.setControlSubscribed(true);
-    } catch {
-      this.infraStatus.setControlSubscribed(false);
-      this.logger.warn("realtime_control_sub_subscribe_failed", {});
-      this.scheduleControlRetry();
+    if (this.destroyed || this.controlSubscribeInFlight) {
+      return this.controlSubscribeInFlight ?? undefined;
     }
+    const run = (async () => {
+      try {
+        await this.controlSub.subscribe(CONTROL_DISCONNECT_CHANNEL);
+        if (!this.destroyed && this.controlSub.status === "ready") {
+          if (this.controlRetryTimer) {
+            clearTimeout(this.controlRetryTimer);
+            this.controlRetryTimer = null;
+          }
+          this.infraStatus.setControlSubscribed(true);
+        }
+      } catch {
+        this.infraStatus.setControlSubscribed(false);
+        this.logger.warn("realtime_control_sub_subscribe_failed", {});
+        this.scheduleControlRetry();
+      } finally {
+        this.controlSubscribeInFlight = null;
+      }
+    })();
+    this.controlSubscribeInFlight = run;
+    return run;
   }
 
   private async initControlSubscriber(): Promise<void> {

@@ -99,9 +99,18 @@ export class RedisIoAdapter extends IoAdapter {
     this.subReady = false;
     this.adapterConstructor = null;
     this.syncReadiness();
-    await Promise.allSettled([
-      this.pubClient?.quit(),
-      this.subClient?.quit(),
-    ]);
+    const closeOne = async (client: Redis | null) => {
+      if (!client || client.status === "end") return;
+      if (client.status !== "ready") {
+        client.disconnect();
+        return;
+      }
+      try {
+        await client.quit();
+      } catch {
+        client.disconnect();
+      }
+    };
+    await Promise.allSettled([closeOne(this.pubClient), closeOne(this.subClient)]);
   }
 }

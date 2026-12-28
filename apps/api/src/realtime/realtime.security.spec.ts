@@ -2152,6 +2152,23 @@ test("F-04: active Socket.IO commands fail closed and disconnect when session is
   assert.equal(roomCreateSuspended.ok, false);
   if (!roomCreateSuspended.ok) assert.equal(roomCreateSuspended.error.code, "ACCOUNT_SUSPENDED");
   assert.equal(disconnected, 3);
+
+  // Auth DB outage MUST fail closed with INTERNAL_ERROR and NOT run the protected command
+  const origLookup = (gateway as unknown as { authRepo: AuthRepository }).authRepo.findActiveSessionByTokenHash;
+  (gateway as unknown as { authRepo: AuthRepository }).authRepo.findActiveSessionByTokenHash = async () => {
+    throw new Error("PG_CONNECTION_LOST");
+  };
+  try {
+    const dbErrHb = await gateway.onHeartbeat(fakeSocket as never);
+    assert.equal(dbErrHb.ok, false);
+    if (!dbErrHb.ok) assert.equal(dbErrHb.error.code, "INTERNAL_ERROR");
+
+    const dbErrCreate = await gateway.onRoomCreate(fakeSocket as never, { gameId: "tic-tac-toe" });
+    assert.equal(dbErrCreate.ok, false);
+    if (!dbErrCreate.ok) assert.equal(dbErrCreate.error.code, "INTERNAL_ERROR");
+  } finally {
+    (gateway as unknown as { authRepo: AuthRepository }).authRepo.findActiveSessionByTokenHash = origLookup;
+  }
 });
 
 test("F-06: offline recipients never exhaust the connected-delivery ACK retry budget and still receive on reconnect", async () => {
@@ -2206,12 +2223,17 @@ test("F-14: invalid_input maps to 500 INTERNAL_ERROR and stale active-room point
   await rooms.joinRoom(bob.uid, created.code);
 
   // Simulate Lua returning `invalid_input`: must throw 500 INTERNAL_ERROR, NOT 409 VERSION_CONFLICT!
+  let casCalls = 0;
   const origCas = kv.casSaveRoom.bind(kv);
-  kv.casSaveRoom = async () => ({ status: "invalid_input" });
+  kv.casSaveRoom = async () => {
+    casCalls += 1;
+    return { status: "invalid_input" };
+  };
   await assert.rejects(
     () => rooms.selectGame(alice.uid, created.code, "four-in-a-row", created.version + 1),
     (err: unknown) => err instanceof ApiException && err.getStatus() === 500 && err.code === "INTERNAL_ERROR",
   );
+  assert.equal(casCalls, 1);
   kv.casSaveRoom = origCas;
 
   // Simulate stale dv:user:room:<alice> pointing to a live room where Alice is NOT seated anymore.
