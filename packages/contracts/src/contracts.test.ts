@@ -4,8 +4,11 @@ import {
   ApiErrorCodeSchema,
   ApiErrorEnvelopeSchema,
   AuthSessionResponseSchema,
+  ConversationDetailSchema,
+  ConversationsInboxResponseSchema,
   CreateReportRequestSchema,
   CursorPaginationQuerySchema,
+  MarkConversationReadResponseSchema,
   MatchActionCommandSchema,
   MatchEndedAckSchema,
   MatchEndedDeliveryEnvelopeSchema,
@@ -13,6 +16,7 @@ import {
   MessageDeliveredAckBatchSchema,
   MessageDeliveredAckSchema,
   MessageKindSchema,
+  MessagesQuerySchema,
   ModerationRestrictionSchema,
   PublicMemoryCardSchema,
   RoomChatSendCommandSchema,
@@ -21,6 +25,7 @@ import {
   SendMessageRequestSchema,
   SettingsSchema,
   UidSchema,
+  UpdateConversationPrefsRequestSchema,
   UpdateProfileRequestSchema,
   validateMessageBody,
 } from "./index.ts";
@@ -395,4 +400,80 @@ test("M13.1 ModerationRestrictionSchema & AuthSessionResponseSchema support chat
     ModerationRestrictionSchema.safeParse({ scope: "invalid_scope", reason: "Bad", untilIso: null }).success,
     false,
   );
+});
+
+test("M13.2 messaging REST contracts validate detail, inbox, preferences, read response, and query bounds", () => {
+  const peer = {
+    uid: "DV-PEER-2345",
+    nickname: "Peer",
+    avatar: {
+      bg: "#112233",
+      skin: "#FFCCAA",
+      hair: "#221100",
+      outfit: "#334455",
+      hairStyle: "short" as const,
+      accessory: "none" as const,
+    },
+    level: 3,
+  };
+  const convId = "11111111-1111-4111-8111-111111111111";
+  const msgId = "22222222-2222-4222-8222-222222222222";
+  const baseSummary = {
+    id: convId,
+    peer,
+    lastMessage: {
+      id: msgId,
+      conversationId: convId,
+      seq: 1,
+      senderUid: peer.uid,
+      kind: "text" as const,
+      body: "Hello",
+      deliveredAtIso: null,
+      deliveryStatus: "sent" as const,
+      createdAtIso: "2026-12-28T17:00:00.000Z",
+    },
+    unreadCount: 1,
+    lastDeliveredSeq: 0,
+    lastReadSeq: 0,
+    mutedUntilIso: null,
+    readOnly: false,
+  };
+  assert.equal(
+    ConversationDetailSchema.safeParse({ ...baseSummary, peerLastDeliveredSeq: 0 }).success,
+    true,
+  );
+  assert.equal(
+    ConversationDetailSchema.safeParse({
+      ...baseSummary,
+      peerLastDeliveredSeq: 1,
+      peerLastReadSeq: 1,
+    }).success,
+    true,
+  );
+  assert.equal(
+    ConversationsInboxResponseSchema.safeParse({
+      items: [baseSummary],
+      nextCursor: null,
+      totalUnread: 1,
+    }).success,
+    true,
+  );
+  assert.equal(
+    MarkConversationReadResponseSchema.safeParse({
+      conversationId: convId,
+      lastReadMessageId: msgId,
+      lastReadSeq: 1,
+      unreadCount: 0,
+      totalUnread: 0,
+    }).success,
+    true,
+  );
+  assert.equal(UpdateConversationPrefsRequestSchema.safeParse({ muted: true }).success, true);
+  assert.equal(
+    UpdateConversationPrefsRequestSchema.safeParse({ muted: true, extra: 1 }).success,
+    false,
+  );
+  assert.equal(MessagesQuerySchema.safeParse({ limit: 30 }).success, true);
+  assert.equal(MessagesQuerySchema.safeParse({ afterSeq: 0, limit: 50 }).success, true);
+  assert.equal(MessagesQuerySchema.safeParse({ afterSeq: -1 }).success, false);
 });

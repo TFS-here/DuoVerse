@@ -104,6 +104,9 @@ export function validateMessageBody(raw: string): MessageBodyValidationResult {
 export const MessageKindSchema = z.enum(["text"]);
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
+export const MessageDeliveryStatusSchema = z.enum(["sent", "delivered", "read"]);
+export type MessageDeliveryStatus = z.infer<typeof MessageDeliveryStatusSchema>;
+
 export const MessageBodySchema = z.string().transform((raw, ctx) => {
   const result = validateMessageBody(raw);
   if (!result.ok) {
@@ -121,6 +124,7 @@ export const MessageSchema = z.object({
   kind: MessageKindSchema,
   body: z.string(),
   deliveredAtIso: IsoDateTimeSchema.nullable().optional(),
+  deliveryStatus: MessageDeliveryStatusSchema.optional(),
   redacted: z.boolean().optional(),
   createdAtIso: IsoDateTimeSchema,
 });
@@ -134,6 +138,15 @@ export const ConversationSummarySchema = z.object({
   lastReadSeq: z.number().int().nonnegative(),
   mutedUntilIso: IsoDateTimeSchema.nullable().optional(),
   readOnly: z.boolean(),
+});
+
+/**
+ * Full conversation state returned by `POST /conversations` and `GET /conversations/:id`.
+ * `peerLastReadSeq` is omitted whenever either participant disables `readReceipts`.
+ */
+export const ConversationDetailSchema = ConversationSummarySchema.extend({
+  peerLastDeliveredSeq: z.number().int().nonnegative(),
+  peerLastReadSeq: z.number().int().nonnegative().optional(),
 });
 
 export const OpenConversationRequestSchema = z
@@ -152,7 +165,40 @@ export const SendMessageRequestSchema = z
 
 export const MarkConversationReadRequestSchema = z
   .object({
-    lastReadMessageId: NonEmptyIdSchema,
+    lastReadMessageId: z.string().uuid("Invalid message identifier."),
+  })
+  .strict();
+
+export const MarkConversationReadResponseSchema = z.object({
+  conversationId: z.string().uuid(),
+  lastReadMessageId: z.string().uuid(),
+  lastReadSeq: z.number().int().positive(),
+  unreadCount: z.number().int().nonnegative(),
+  totalUnread: z.number().int().nonnegative(),
+});
+
+export const UpdateConversationPrefsRequestSchema = z
+  .object({
+    hidden: z.boolean().optional(),
+    muted: z.boolean().optional(),
+  })
+  .strict();
+
+export const UpdateConversationPrefsResponseSchema = z.object({
+  conversationId: z.string().uuid(),
+  hidden: z.boolean(),
+  mutedUntilIso: IsoDateTimeSchema.nullable(),
+});
+
+export const UnreadMessagesSummarySchema = z.object({
+  totalUnread: z.number().int().nonnegative(),
+});
+
+export const MessagesQuerySchema = z
+  .object({
+    cursor: z.string().min(1).max(256).optional(),
+    afterSeq: z.coerce.number().int().min(0).optional(),
+    limit: z.coerce.number().int().min(1).max(50).default(30),
   })
   .strict();
 
@@ -187,10 +233,20 @@ export const MessageDeliveredAckBatchResponseSchema = z.object({
 });
 
 export const ConversationsPageSchema = createCursorPageSchema(ConversationSummarySchema);
+export const ConversationsInboxResponseSchema = ConversationsPageSchema.extend({
+  totalUnread: z.number().int().nonnegative(),
+});
 export const MessagesPageSchema = createCursorPageSchema(MessageSchema);
 
 export type MessageDTO = z.infer<typeof MessageSchema>;
 export type ConversationSummaryDTO = z.infer<typeof ConversationSummarySchema>;
+export type ConversationDetailDTO = z.infer<typeof ConversationDetailSchema>;
+export type ConversationsInboxResponseDTO = z.infer<typeof ConversationsInboxResponseSchema>;
+export type MarkConversationReadResponseDTO = z.infer<typeof MarkConversationReadResponseSchema>;
+export type UpdateConversationPrefsResponseDTO = z.infer<
+  typeof UpdateConversationPrefsResponseSchema
+>;
+export type UnreadMessagesSummaryDTO = z.infer<typeof UnreadMessagesSummarySchema>;
 export type MessageDeliveredAckDTO = z.infer<typeof MessageDeliveredAckSchema>;
 export type MessageDeliveredAckBatchDTO = z.infer<typeof MessageDeliveredAckBatchSchema>;
 export type MessageDeliveredAckBatchResponseDTO = z.infer<
