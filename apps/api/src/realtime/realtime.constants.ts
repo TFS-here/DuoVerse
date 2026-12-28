@@ -49,6 +49,11 @@ export const REALTIME_RATE_LIMITS = {
   matchAction: { limit: 60, windowSeconds: 15 },
   matchEndedAck: { limit: 60, windowSeconds: 15 },
   matchmaking: { limit: 10, windowSeconds: 60 },
+  msgSend: { limit: 30, windowSeconds: 60 },
+  msgAck: { limit: 120, windowSeconds: 15 },
+  msgAckBatch: { limit: 30, windowSeconds: 15 },
+  msgRead: { limit: 60, windowSeconds: 15 },
+  convResync: { limit: 30, windowSeconds: 30 },
 } as const;
 
 export const REDIS_KEYS = {

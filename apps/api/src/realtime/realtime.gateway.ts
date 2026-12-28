@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
+import { Inject, Injectable, Optional, type OnModuleDestroy } from "@nestjs/common";
 import {
   ConnectedSocket,
   MessageBody,
@@ -14,10 +14,15 @@ import Redis from "ioredis";
 import type { DefaultEventsMap, Namespace, Socket } from "socket.io";
 import {
   CONTRACT_VERSION,
+  ConversationResyncCommandSchema,
   MatchActionCommandSchema,
   MatchEndedAckSchema,
   MatchmakingJoinCommandSchema,
   MatchRematchVoteCommandSchema,
+  MessageDeliveredAckBatchSchema,
+  MessageDeliveredAckSchema,
+  MessageReadCommandSchema,
+  MessageSendCommandSchema,
   REALTIME_NAMESPACE,
   RoomChatSendCommandSchema,
   RoomCreateCommandSchema,
@@ -28,12 +33,14 @@ import {
   RoomReadyCommandSchema,
   RoomResyncCommandSchema,
   RoomSelectGameCommandSchema,
+  validateMessageBody,
   type MatchEndedDeliveryEnvelopeDTO,
   type MatchEndedEventDTO,
+  type MessageNewDeliveryEnvelopeDTO,
   type RoomStateDTO,
   type SocketAck,
 } from "@duoverse/contracts";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   AUTH_REPOSITORY,
   RATE_LIMITER,
@@ -43,8 +50,11 @@ import type { AuthRepository, RateLimiter } from "../auth/auth.types";
 import { sha256Hex } from "../auth/crypto.util";
 import { RealtimeInfraStatusService } from "../cache/realtime-infra-status.service";
 import { ApiException } from "../common/api-exception";
+import { MessagingRealtimeBridgeService } from "../common/messaging-realtime-bridge.service";
 import { APP_ENV } from "../config/config.module";
 import type { AppEnv } from "../config/env.schema";
+import { MessageOutboxRelayService } from "../messaging/message-outbox-relay.service";
+import { MessagingService } from "../messaging/messaging.service";
 import { StructuredLoggerService } from "../observability/structured-logger.service";
 import { GamesService } from "../games/games.service";
 import { isUserCurrentlySuspended } from "../social/social.constants";
@@ -128,6 +138,9 @@ export class RealtimeGateway
     private readonly gamesService: GamesService,
     private readonly logger: StructuredLoggerService,
     private readonly infraStatus: RealtimeInfraStatusService,
+    @Optional() private readonly messagingService?: MessagingService,
+    @Optional() private readonly messageOutboxRelay?: MessageOutboxRelayService,
+    @Optional() private readonly messagingBridge?: MessagingRealtimeBridgeService,
   ) {
     this.allowedOrigins = new Set(env.ALLOWED_ORIGINS);
     this.controlSub = new Redis(env.REDIS_URL, {
@@ -183,6 +196,74 @@ export class RealtimeGateway
       onMatchEnded: (events) => this.emitMatchEnded(events),
     });
     this.outboxRelay.start((uid, envelope) => this.deliverMatchEndedToUser(uid, envelope));
+    this.messageOutboxRelay?.start({
+      isRecipientOnline: (uid) => this.hasActiveSocketsForUser(uid),
+      emitToUserSync: (uid, envelope) => this.emitMessageNewSync(uid, envelope),
+    });
+    this.messagingBridge?.registerHandlers({
+      onMessageCommitted: (event) => {
+        if (!event.idempotentReplay) {
+          void this.messageOutboxRelay?.pollOnce();
+        }
+        void this.emitConversationUpdated(event.conversationId, event.senderUid);
+      },
+      onConversationRead: (event) => {
+        void this.emitConversationUpdated(event.conversationId, event.readerUid);
+        if (event.mutualReadReceipts && this.server) {
+          this.server.to(`user:${event.peerUid}`).emit("message:read_receipt", {
+            conversationId: event.conversationId,
+            readerUid: event.readerUid,
+            lastReadSeq: event.lastReadSeq,
+            readAtIso: event.readAtIso,
+          });
+        }
+      },
+      onConversationRemoved: (event) => {
+        if (!this.server) return;
+        const payload = {
+          conversationId: event.conversationId,
+          removedAtIso: event.removedAtIso,
+        };
+        for (const uid of event.participantUids) {
+          this.server.to(`user:${uid}`).emit("conversation:removed", payload);
+        }
+      },
+    });
+  }
+
+  private async hasActiveSocketsForUser(uid: string): Promise<boolean> {
+    if (!this.server) return false;
+    const sockets = await this.server.in(`user:${uid}`).fetchSockets();
+    return sockets.length > 0;
+  }
+
+  /**
+   * Synchronous non-blocking Socket.IO emit invoked strictly inside the L1 pre-emit lock.
+   * ZERO `await`, ZERO `fetchSockets()`, ZERO network ACK wait.
+   */
+  private emitMessageNewSync(uid: string, envelope: MessageNewDeliveryEnvelopeDTO): void {
+    if (!this.server) {
+      throw new Error("Socket server not initialized");
+    }
+    this.server.to(`user:${uid}`).emit("message:new", envelope);
+  }
+
+  private async emitConversationUpdated(conversationId: string, viewerUid: string): Promise<void> {
+    if (!this.server || !this.messagingService) return;
+    try {
+      const snapshot = await this.messagingService.getConversationUpdatedSnapshot(
+        conversationId,
+        viewerUid,
+      );
+      if (snapshot) {
+        this.server.to(`user:${viewerUid}`).emit("conversation:updated", snapshot);
+      }
+    } catch (error) {
+      this.logger.warn("conversation_updated_emit_failed", {
+        conversationId,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
   }
 
   private scheduleControlRetry(): void {
@@ -340,9 +421,10 @@ export class RealtimeGateway
     const friendsPresence = await this.presence.getVisibleFriendPresenceSnapshot(auth.data.uid);
     socket.emit("presence:snapshot", { items: friendsPresence });
 
-    // Replay any pending/expired-lease match:ended outbox events via the unified OutboxRelayService.
-    // Never emits directly or marks delivered before receiving an authenticated `match:ended_ack`.
+    // Replay any pending/expired-lease match:ended & message:new outbox events via unified relays.
+    // Never emits directly or marks delivered before receiving authenticated client ACKs.
     await this.outboxRelay.dispatchForRecipient(auth.data.uid);
+    await this.messageOutboxRelay?.dispatchForRecipient(auth.data.uid);
   }
 
   async handleDisconnect(socket: AuthedSocket): Promise<void> {
@@ -767,8 +849,216 @@ export class RealtimeGateway
     return okAck(res);
   }
 
+  // ---------- M13.3 Realtime Messaging Events (/realtime) ----------
+
+  @SubscribeMessage("message:send")
+  async onMessageSend(
+    @ConnectedSocket() socket: AuthedSocket,
+    @MessageBody() payload: unknown,
+  ) {
+    return this.runSafeCommand(
+      socket,
+      "msgSend",
+      z.unknown(),
+      payload,
+      { requireVerified: true },
+      async (raw, actor) => {
+        if (!this.messagingService) {
+          throw new ApiException({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "Messaging unavailable.",
+          });
+        }
+        const parsed = MessageSendCommandSchema.safeParse(raw);
+        if (!parsed.success) {
+          const rawObj =
+            typeof raw === "object" && raw !== null ? (raw as { body?: unknown }) : undefined;
+          const bodyOnlyError =
+            parsed.error.issues.length === 1 && parsed.error.issues[0]?.path[0] === "body";
+          if (bodyOnlyError && typeof rawObj?.body === "string") {
+            const check = validateMessageBody(rawObj.body);
+            if (!check.ok && check.reason !== "empty") {
+              throw new ApiException({
+                status: 400,
+                code: "MESSAGE_TOO_LONG",
+                message: check.message,
+              });
+            }
+          }
+          throw new ApiException({
+            status: 400,
+            code: "VALIDATION_ERROR",
+            message: "Invalid event payload.",
+          });
+        }
+        const res = await this.messagingService.sendMessage(
+          actor.uid,
+          parsed.data.conversationId,
+          {
+            kind: parsed.data.kind,
+            body: parsed.data.body,
+            idempotencyKey: parsed.data.idempotencyKey,
+          },
+        );
+        return { message: res.message, deduped: res.idempotentReplay };
+      },
+    );
+  }
+
+  @SubscribeMessage("message:delivered_ack")
+  async onMessageDeliveredAck(
+    @ConnectedSocket() socket: AuthedSocket,
+    @MessageBody() payload: unknown,
+  ) {
+    return this.runSafeCommand(
+      socket,
+      "msgAck",
+      MessageDeliveredAckSchema,
+      payload,
+      {},
+      async (data, actor) => {
+        if (!this.messagingService) {
+          throw new ApiException({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "Messaging unavailable.",
+          });
+        }
+        const res = await this.messagingService.acknowledgeDeliveryByClient(
+          actor.uid,
+          data.eventId,
+          data.deliveryAttemptId,
+          new Date(),
+        );
+        if (res.status === "delivered" && this.server) {
+          this.server.to(`user:${res.senderUid}`).emit("message:delivered", {
+            conversationId: res.conversationId,
+            messageId: res.messageId,
+            messageSeq: Number(res.messageSeq),
+            recipientUid: actor.uid,
+            lastDeliveredSeq: Number(res.lastDeliveredSeq),
+            deliveredAtIso: res.deliveredAt.toISOString(),
+          });
+        }
+        return { status: res.status };
+      },
+    );
+  }
+
+  @SubscribeMessage("message:delivered_ack_batch")
+  async onMessageDeliveredAckBatch(
+    @ConnectedSocket() socket: AuthedSocket,
+    @MessageBody() payload: unknown,
+  ) {
+    return this.runSafeCommand(
+      socket,
+      "msgAckBatch",
+      MessageDeliveredAckBatchSchema,
+      payload,
+      {},
+      async (data, actor) => {
+        if (!this.messagingService) {
+          throw new ApiException({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "Messaging unavailable.",
+          });
+        }
+        const res = await this.messagingService.acknowledgeDeliveryBatch(
+          actor.uid,
+          data.conversationId,
+          data.messageSeqs,
+          new Date(),
+        );
+        if (res.senderUid && res.deliveredMessages.length > 0 && this.server) {
+          const deliveredAtIso = res.deliveredAt.toISOString();
+          for (const dm of res.deliveredMessages) {
+            this.server.to(`user:${res.senderUid}`).emit("message:delivered", {
+              conversationId: res.conversationId,
+              messageId: dm.messageId,
+              messageSeq: dm.messageSeq,
+              recipientUid: actor.uid,
+              lastDeliveredSeq: Number(res.lastDeliveredSeq),
+              deliveredAtIso,
+            });
+          }
+        }
+        return {
+          conversationId: res.conversationId,
+          ackedSeqs: res.ackedSeqs,
+          alreadyDeliveredSeqs: res.alreadyDeliveredSeqs,
+          lastDeliveredSeq: Number(res.lastDeliveredSeq),
+        };
+      },
+    );
+  }
+
+  @SubscribeMessage("message:read")
+  async onMessageRead(
+    @ConnectedSocket() socket: AuthedSocket,
+    @MessageBody() payload: unknown,
+  ) {
+    return this.runSafeCommand(
+      socket,
+      "msgRead",
+      MessageReadCommandSchema,
+      payload,
+      {},
+      async (data, actor) => {
+        if (!this.messagingService) {
+          throw new ApiException({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "Messaging unavailable.",
+          });
+        }
+        const res = await this.messagingService.markRead(
+          actor.uid,
+          data.conversationId,
+          data.lastReadMessageId,
+        );
+        return {
+          lastReadSeq: res.lastReadSeq,
+          unreadCount: res.unreadCount,
+          totalUnread: res.totalUnread,
+        };
+      },
+    );
+  }
+
+  @SubscribeMessage("conversation:resync")
+  async onConversationResync(
+    @ConnectedSocket() socket: AuthedSocket,
+    @MessageBody() payload: unknown,
+  ) {
+    return this.runSafeCommand(
+      socket,
+      "convResync",
+      ConversationResyncCommandSchema,
+      payload,
+      {},
+      async (data, actor) => {
+        if (!this.messagingService) {
+          throw new ApiException({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "Messaging unavailable.",
+          });
+        }
+        return this.messagingService.resyncConversation(
+          actor.uid,
+          data.conversationId,
+          data.afterSeq,
+          data.limit ?? 50,
+        );
+      },
+    );
+  }
+
   async onModuleDestroy(): Promise<void> {
     this.destroyed = true;
+    this.messagingBridge?.clearHandlers();
     this.infraStatus.setControlSubscribed(false);
     if (this.controlRetryTimer) {
       clearTimeout(this.controlRetryTimer);
