@@ -62,6 +62,7 @@ import { PrismaRoomInviteRepository, RedisRealtimeKvStore } from "../src/realtim
 import { RoomsService } from "../src/realtime/rooms.service";
 import { PrismaSocialRepository } from "../src/social/prisma-social.repository";
 import { SOCIAL_REPOSITORY } from "../src/social/social.constants";
+import type { PrismaService } from "../src/database/prisma.service";
 import { SocialService } from "../src/social/social.service";
 
 /**
@@ -876,6 +877,300 @@ test(
       await podA?.close();
       await podB?.close();
       await cleanupByEmails(prisma, allEmails);
+      await prisma.$disconnect();
+    }
+  },
+);
+
+function createDeferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function waitForAdvisoryLockWaiter(
+  observerPrisma: PrismaClient,
+  timeoutMs = 3_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const rows = await observerPrisma.$queryRaw<Array<{ cnt: number }>>`
+      SELECT COUNT(*)::int AS "cnt"
+      FROM "pg_locks" l
+      JOIN "pg_stat_activity" a ON a.pid = l.pid
+      WHERE l.locktype = 'advisory'
+        AND l.granted = false
+        AND a.datname = current_database()
+    `;
+    if ((rows[0]?.cnt ?? 0) >= 1) return;
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  throw new Error("Timed out waiting for PostgreSQL advisory lock waiter in pg_locks");
+}
+
+function wrapPrismaWithTxBarrier<T extends object>(
+  raw: PrismaClient,
+  hook: <R>(
+    tx: Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0],
+    fn: (tx: Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0]) => Promise<R>,
+  ) => Promise<R>,
+): T {
+  return new Proxy(raw, {
+    get(target, prop, receiver) {
+      if (prop === "$transaction") {
+        return (
+          fnOrBatch: unknown,
+          opts?: Parameters<PrismaClient["$transaction"]>[1],
+        ) => {
+          if (typeof fnOrBatch === "function") {
+            return target.$transaction(
+              (tx) =>
+                hook(
+                  tx,
+                  fnOrBatch as (
+                    t: Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0],
+                  ) => Promise<unknown>,
+                ),
+              opts,
+            );
+          }
+          return target.$transaction(fnOrBatch as never, opts as never);
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as unknown as T;
+}
+
+test(
+  "M13.3 deterministic L1 barriers: (1) block wins L1 -> zero emit, (2) relay wins L1 -> emit strictly precedes block commit",
+  { skip: !runAll },
+  async () => {
+    const prisma = new PrismaClient();
+    const blockClient = new PrismaClient();
+    const relayClient = new PrismaClient();
+    const tag = randomUUID().slice(0, 8);
+    const eA = `m133d1a-${tag}@test.local`;
+    const eB = `m133d1b-${tag}@test.local`;
+    const eC = `m133d2c-${tag}@test.local`;
+    const eD = `m133d2d-${tag}@test.local`;
+    const allEmails = [eA, eB, eC, eD];
+    let podA: Awaited<ReturnType<typeof createMessagingPod>> | null = null;
+    let podB: Awaited<ReturnType<typeof createMessagingPod>> | null = null;
+    const sockets: Socket[] = [];
+
+    try {
+      await cleanupByEmails(prisma, allEmails);
+      podA = await createMessagingPod(process.env.REDIS_URL!);
+      podB = await createMessagingPod(process.env.REDIS_URL!);
+
+      // --- Scenario 1: Block transaction deterministically WINS L1 ---
+      const a = await registerVerifiedUser(podA, eA);
+      const b = await registerVerifiedUser(podB, eB);
+      await makeFriends(podA, a.user.uid, b.user.uid);
+      const conv1 = await podA.messagingService.openConversation(a.user.uid, b.user.uid);
+      const sB = await connectSocket(podB.port, b.sessionToken);
+      sockets.push(sB);
+
+      const m1 = await podA.messagingRepo.persistMessage({
+        conversationId: conv1.id,
+        senderUid: a.user.uid,
+        kind: "text",
+        body: "Barrier block-first",
+        clientIdempotencyKey: randomUUID(),
+        now: new Date(),
+      });
+      assert.equal(m1.ok, true);
+      if (!m1.ok) return;
+      const ev1 = `msg-new:${m1.message.id}:${b.user.uid}`;
+      const claim1 = (
+        await podA.messagingRepo.claimDueMessageOutboxEvents(new Date(), 10, 15_000, 12)
+      ).find((r) => r.eventId === ev1)!;
+      assert.equal(claim1.status, "processing");
+
+      const blockHoldsL1 = createDeferred();
+      const releaseBlock = createDeferred();
+      const barrierBlockPrisma = wrapPrismaWithTxBarrier<PrismaService>(
+        blockClient,
+        async (tx, fn) => {
+          const txProxy = new Proxy(tx, {
+            get(t, prop, recv) {
+              if (prop === "blockRelationship") {
+                const br = Reflect.get(t, prop, recv) as typeof tx.blockRelationship;
+                return new Proxy(br, {
+                  get(brTarget, brProp, brRecv) {
+                    if (brProp === "create") {
+                      return async (...args: Parameters<typeof br.create>) => {
+                        const created = await br.create(...args);
+                        blockHoldsL1.resolve();
+                        await releaseBlock.promise;
+                        return created;
+                      };
+                    }
+                    const v = Reflect.get(brTarget, brProp, brRecv);
+                    return typeof v === "function" ? v.bind(brTarget) : v;
+                  },
+                });
+              }
+              const v = Reflect.get(t, prop, recv);
+              return typeof v === "function" ? v.bind(t) : v;
+            },
+          });
+          return fn(txProxy);
+        },
+      );
+      const barrierSocialRepo = new PrismaSocialRepository(barrierBlockPrisma);
+
+      let emitCalls1 = 0;
+      const blockPromise = barrierSocialRepo.createBlockAndCleanup(
+        a.user.uid,
+        b.user.uid,
+        new Date(),
+        new Date(Date.now() + 86_400_000),
+      );
+      await blockHoldsL1.promise;
+
+      const relayPromise1 = podA.messagingRepo.authorizeAndEmitMessageOutbox({
+        item: claim1,
+        now: new Date(),
+        maxAttempts: 12,
+        emitSync: () => {
+          emitCalls1 += 1;
+        },
+      });
+      await waitForAdvisoryLockWaiter(prisma);
+      releaseBlock.resolve();
+
+      const [blockOk, relayRes1] = await Promise.all([blockPromise, relayPromise1]);
+      assert.equal(blockOk, true);
+      assert.equal(emitCalls1, 0);
+      assert.ok(
+        relayRes1.outcome === "skipped_stale_lease" || relayRes1.outcome === "suppressed_by_block",
+      );
+
+      const row1 = await prisma.messageDeliveryOutbox.findUniqueOrThrow({ where: { eventId: ev1 } });
+      assert.equal(row1.status, "failed");
+      assert.equal(row1.lastError, MESSAGE_OUTBOX_SUPPRESSED_ERROR);
+      assert.equal(row1.leaseToken, null);
+      assert.equal(row1.deliveryAttemptId, null);
+      assert.equal(row1.lockedUntil, null);
+
+      const lateAck1 = await emitWithAck(sB, "message:delivered_ack", {
+        eventId: ev1,
+        deliveryAttemptId: claim1.deliveryAttemptId!,
+      });
+      assert.equal(lateAck1.ok, false);
+      if (!lateAck1.ok) assert.equal(lateAck1.error.code, "CONVERSATION_NOT_FOUND");
+
+      // --- Scenario 2: Relay transaction deterministically WINS L1 ---
+      const c = await registerVerifiedUser(podA, eC);
+      const d = await registerVerifiedUser(podB, eD);
+      await makeFriends(podA, c.user.uid, d.user.uid);
+      const conv2 = await podA.messagingService.openConversation(c.user.uid, d.user.uid);
+      const sD = await connectSocket(podB.port, d.sessionToken);
+      sockets.push(sD);
+      const tombstonesD: ConversationRemovedEventDTO[] = [];
+      sD.on("conversation:removed", (ev: ConversationRemovedEventDTO) => tombstonesD.push(ev));
+
+      const m2 = await podA.messagingRepo.persistMessage({
+        conversationId: conv2.id,
+        senderUid: c.user.uid,
+        kind: "text",
+        body: "Barrier relay-first",
+        clientIdempotencyKey: randomUUID(),
+        now: new Date(),
+      });
+      assert.equal(m2.ok, true);
+      if (!m2.ok) return;
+      const ev2 = `msg-new:${m2.message.id}:${d.user.uid}`;
+      const claim2 = (
+        await podA.messagingRepo.claimDueMessageOutboxEvents(new Date(), 10, 15_000, 12)
+      ).find((r) => r.eventId === ev2)!;
+      assert.equal(claim2.status, "processing");
+
+      let emitTs2: bigint | null = null;
+      let emitCalls2 = 0;
+      let blockCommitTs2: bigint | null = null;
+      const relayHoldsL1 = createDeferred();
+      const releaseRelay = createDeferred();
+      const barrierRelayPrisma = wrapPrismaWithTxBarrier<PrismaService>(
+        relayClient,
+        async (tx, fn) => {
+          const result = await fn(tx);
+          if (emitTs2 !== null) {
+            relayHoldsL1.resolve();
+            await releaseRelay.promise;
+          }
+          return result;
+        },
+      );
+      const barrierMsgRepo = new PrismaMessagingRepository(barrierRelayPrisma);
+
+      const relayPromise2 = barrierMsgRepo.authorizeAndEmitMessageOutbox({
+        item: claim2,
+        now: new Date(),
+        maxAttempts: 12,
+        emitSync: () => {
+          emitTs2 = process.hrtime.bigint();
+          emitCalls2 += 1;
+        },
+      });
+      await relayHoldsL1.promise;
+
+      const blockPromise2 = podB.socialService.blockPlayer(c.user.uid, d.user.uid).then(() => {
+        blockCommitTs2 = process.hrtime.bigint();
+      });
+      await waitForAdvisoryLockWaiter(prisma);
+      releaseRelay.resolve();
+
+      const [relayRes2] = await Promise.all([relayPromise2, blockPromise2]);
+      assert.equal(relayRes2.outcome, "emitted");
+      assert.equal(emitCalls2, 1);
+      assert.ok(emitTs2 !== null && blockCommitTs2 !== null);
+      assert.ok(emitTs2 < blockCommitTs2, "emitSync must strictly precede block commit");
+
+      const row2 = await prisma.messageDeliveryOutbox.findUniqueOrThrow({ where: { eventId: ev2 } });
+      assert.equal(row2.status, "failed");
+      assert.equal(row2.lastError, MESSAGE_OUTBOX_SUPPRESSED_ERROR);
+      assert.equal(row2.leaseToken, null);
+      assert.equal(row2.deliveryAttemptId, null);
+      assert.equal(row2.lockedUntil, null);
+
+      await waitFor(() => tombstonesD.length === 1, 4_000, "tombstone delivered to D");
+      assert.equal(tombstonesD[0]?.conversationId, conv2.id);
+      assert.equal("blockedBy" in tombstonesD[0]!, false);
+
+      // No subsequent emit possible after block committed, and late ACK returns 404.
+      let postBlockEmits = 0;
+      const postBlockRes = await podA.messagingRepo.authorizeAndEmitMessageOutbox({
+        item: claim2,
+        now: new Date(),
+        maxAttempts: 12,
+        emitSync: () => {
+          postBlockEmits += 1;
+        },
+      });
+      assert.equal(postBlockRes.outcome, "skipped_stale_lease");
+      assert.equal(postBlockEmits, 0);
+
+      const lateAck2 = await emitWithAck(sD, "message:delivered_ack", {
+        eventId: ev2,
+        deliveryAttemptId: claim2.deliveryAttemptId!,
+      });
+      assert.equal(lateAck2.ok, false);
+      if (!lateAck2.ok) assert.equal(lateAck2.error.code, "CONVERSATION_NOT_FOUND");
+    } finally {
+      for (const s of sockets) s.disconnect();
+      await podA?.close();
+      await podB?.close();
+      await cleanupByEmails(prisma, allEmails);
+      await blockClient.$disconnect();
+      await relayClient.$disconnect();
       await prisma.$disconnect();
     }
   },
