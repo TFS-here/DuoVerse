@@ -7,6 +7,7 @@ import { ConfigModule } from "./config/config.module";
 import { DatabaseModule } from "./database/database.module";
 import { GamesModule } from "./games/games.module";
 import { HealthModule } from "./health/health.module";
+import { MessagingModule } from "./messaging/messaging.module";
 import { ObservabilityModule } from "./observability/observability.module";
 import { RealtimeModule } from "./realtime/realtime.module";
 import { SocialModule } from "./social/social.module";
@@ -24,6 +25,7 @@ import { SocialModule } from "./social/social.module";
     CacheModule,
     AuthModule,
     SocialModule,
+    MessagingModule,
     GamesModule,
     RealtimeModule,
     HealthModule,
