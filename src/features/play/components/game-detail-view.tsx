@@ -1,0 +1,190 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { ArrowLeft, Hash, Plus } from "lucide-react";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { EmptyState } from "@/components/shared/empty-state";
+import { GameArt } from "@/components/shared/game-art";
+import { MockNotice } from "@/components/shared/mock-notice";
+import { SectionHeader } from "@/components/shared/section-header";
+import { StatusView } from "@/components/shared/status-view";
+import { Button } from "@/components/ui/button";
+import { GAME_REGISTRY, isCatalogGameId } from "@/games/registry";
+import { ROUTES } from "@/lib/constants/routes";
+import { generatePreviewRoomCode } from "@/lib/utils/room-code";
+import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
+import { useMockAccountStore } from "@/stores/use-mock-account-store";
+import { useOverlayStore } from "@/stores/use-overlay-store";
+import { useRoomSessionStore } from "@/stores/use-room-session-store";
+import { useToastStore } from "@/stores/use-toast-store";
+import type { GameId } from "@/types";
+
+interface GameDetailViewProps {
+  gameId: string;
+}
+
+export function GameDetailView({ gameId }: GameDetailViewProps) {
+  const router = useRouter();
+  const statsList = useMockAccountStore((s) => s.stats);
+  const activeRoom = useInviteBannerStore((s) => s.activeRoom);
+  const setActiveRoom = useInviteBannerStore((s) => s.setActiveRoom);
+  const openJoinCode = useOverlayStore((s) => s.openJoinCode);
+  const initRoom = useRoomSessionStore((s) => s.initRoom);
+  const leaveRoom = useRoomSessionStore((s) => s.leaveRoom);
+  const pushToast = useToastStore((s) => s.push);
+
+  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
+
+  if (!isCatalogGameId(gameId)) {
+    return (
+      <StatusView
+        headingLevel="h2"
+        code="404"
+        title="Game not found"
+        description="That game ID isn’t in the DuoVerse library."
+        actionHref={ROUTES.play}
+        actionLabel="Back to Play"
+      />
+    );
+  }
+
+  const game = GAME_REGISTRY[gameId];
+  if (game.status === "coming_soon") {
+    return (
+      <StatusView
+        headingLevel="h2"
+        code="COMING SOON"
+        title={`${game.name} isn’t open yet`}
+        description="This game is planned for a future release after the first three board games launch."
+        actionHref={ROUTES.play}
+        actionLabel="Back to Play"
+      />
+    );
+  }
+
+  const gameStats = statsList.find((row) => row.gameId === game.id);
+
+  const startNewRoom = () => {
+    const code = generatePreviewRoomCode();
+    const typedGameId = game.id as GameId;
+    setActiveRoom({ code, gameId: typedGameId });
+    leaveRoom();
+    initRoom(code, typedGameId);
+    pushToast(`${game.name} room ${code} created (mock preview)`, "success");
+    router.push(ROUTES.room(code));
+  };
+
+  const handleCreateRoom = () => {
+    if (activeRoom) {
+      setConfirmReplaceOpen(true);
+      return;
+    }
+    startNewRoom();
+  };
+
+  return (
+    <div className="mx-auto max-w-[1000px] space-y-6">
+      <div>
+        <Button asChild variant="ghost" size="sm">
+          <Link href={ROUTES.play}>
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            All games
+          </Link>
+        </Button>
+      </div>
+
+      <section className="grid overflow-hidden rounded-[var(--radius-xl)] bg-bg-surface sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <GameArt gameId={game.artKey} className="h-full" />
+        <div className="flex flex-col justify-center p-5 sm:p-6">
+          <span className="text-xs font-medium text-text-muted">
+            {game.playersLabel} · {game.roundLengthLabel}
+          </span>
+          <h2 className="mt-1 font-display text-[24px] font-semibold leading-8 text-text-primary sm:text-[28px] sm:leading-9">
+            {game.name}
+          </h2>
+          <p className="mt-2 text-sm leading-5 text-text-secondary sm:text-base sm:leading-6">
+            {game.description}
+          </p>
+
+          {game.status === "preview_only" && (
+            <MockNotice
+              className="mt-4"
+              message={`${game.name} gameplay arrives in Milestone 5. You can create a waiting room preview now, or play Tic Tac Toe today.`}
+            />
+          )}
+
+          <div className="mt-5 flex flex-wrap gap-3">
+            <Button size="lg" onClick={handleCreateRoom}>
+              <Plus className="h-5 w-5" aria-hidden="true" />
+              Create room
+            </Button>
+            <Button size="lg" variant="secondary" onClick={openJoinCode}>
+              <Hash className="h-5 w-5" aria-hidden="true" />
+              Join with code
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="how-to-play-heading" className="rounded-[var(--radius-lg)] bg-bg-surface p-5">
+        <SectionHeader id="how-to-play-heading" title="How to play" />
+        <ol className="grid gap-3 sm:grid-cols-3">
+          {game.howToPlay.map((step, index) => (
+            <li
+              key={step}
+              className="rounded-[var(--radius-md)] bg-bg-raised p-4"
+            >
+              <span className="dv-mono inline-grid h-7 w-7 place-items-center rounded-full bg-primary text-xs font-bold text-text-on-accent">
+                {index + 1}
+              </span>
+              <p className="mt-2.5 text-sm leading-5 text-text-secondary">{step}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section aria-labelledby="game-stats-heading">
+        <SectionHeader id="game-stats-heading" title="Your record" />
+        {!gameStats ? (
+          <EmptyState message="No matches yet. Finish a match to start tracking your record." />
+        ) : (
+          <div className="grid grid-cols-3 gap-3 rounded-[var(--radius-lg)] bg-bg-surface p-4 text-center sm:p-5">
+            <div className="rounded-[var(--radius-md)] bg-bg-raised p-3">
+              <span className="block text-xs font-medium text-text-muted">Wins</span>
+              <b className="dv-mono mt-1 block text-2xl font-semibold text-success">
+                {gameStats.wins}
+              </b>
+            </div>
+            <div className="rounded-[var(--radius-md)] bg-bg-raised p-3">
+              <span className="block text-xs font-medium text-text-muted">Draws</span>
+              <b className="dv-mono mt-1 block text-2xl font-semibold text-text-primary">
+                {gameStats.draws}
+              </b>
+            </div>
+            <div className="rounded-[var(--radius-md)] bg-bg-raised p-3">
+              <span className="block text-xs font-medium text-text-muted">Losses</span>
+              <b className="dv-mono mt-1 block text-2xl font-semibold text-text-secondary">
+                {gameStats.losses}
+              </b>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <ConfirmDialog
+        open={confirmReplaceOpen}
+        title="Leave your current room?"
+        description={`You’re currently in room ${activeRoom?.code ?? ""}. Creating a new room leaves it.`}
+        confirmLabel="Leave and create"
+        cancelLabel="Stay in room"
+        onConfirm={() => {
+          setConfirmReplaceOpen(false);
+          startNewRoom();
+        }}
+        onCancel={() => setConfirmReplaceOpen(false)}
+      />
+    </div>
+  );
+}

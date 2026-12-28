@@ -1,0 +1,565 @@
+// DuoVerse Prisma Schema — Milestone 12 + Gate 0 Reconciliation
+// Messaging, LiveKit, Coin economy, wallet, shop, inventory, and admin-dashboard tables are intentionally excluded.
+//
+// RAW SQL INVARIANTS MAINTAINED IN apps/api/prisma/migrations/ (not natively expressible in Prisma DSL):
+//   - Ordered pairs: friendships_ordered_pair_check, duo_relationships_ordered_pair_check (user_low_uid < user_high_uid)
+//   - No self-target: friend_requests_no_self_check, duo_requests_no_self_check, block_relationships_no_self_check,
+//                     reports_no_self_check, room_invites_no_self_check
+//   - Partial unique indexes: friend_requests_pending_pair_key, duo_requests_pending_pair_key, room_invites_pending_pair_key
+//   - Numeric CHECKs: matches.move_count >= 0, match_players.seat IN (1, 2), match_players.score >= 0,
+//                     match_players.xp_awarded >= 0, player_game_stats.{wins,draws,losses} >= 0,
+//                     daily_quest_progress.{progress,xp_reward} >= 0 & target > 0, match_ended_outbox.attempts >= 0
+//   - Migration safety: NEVER run uncontrolled `prisma migrate dev` against existing migration history;
+//     author explicit reviewed SQL migrations and apply with `prisma migrate deploy`.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  player
+  moderator
+  admin
+}
+
+enum AuditOutcome {
+  success
+  failure
+  blocked
+}
+
+enum RequestState {
+  pending
+  accepted
+  declined
+  cancelled
+}
+
+enum FriendRequestPolicy {
+  everyone
+  no_one
+}
+
+enum ReportReason {
+  harassment
+  offensive_name
+  cheating
+  spam
+  other
+}
+
+enum ReportStatus {
+  received
+  under_review
+  closed
+}
+
+enum NotificationKind {
+  friend_request
+  friend_accepted
+  room_invite
+  message
+  announcement
+  report_update
+  moderation
+}
+
+model SystemMetadata {
+  key       String   @id @db.VarChar(64)
+  value     String   @db.VarChar(256)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("system_metadata")
+}
+
+model User {
+  id                    String    @id @default(uuid()) @db.Uuid
+  /// Immutable public identifier (DV-XXXX-XXXX, omits 0/O/1/I).
+  uid                   String    @unique @db.VarChar(12)
+  email                 String    @unique @db.VarChar(254)
+  role                  UserRole  @default(player)
+  nickname              String?   @db.VarChar(80)
+  bio                   String    @default("") @db.VarChar(400)
+  coverId               String    @default("cosmic-orbits") @map("cover_id") @db.VarChar(64)
+  avatarJson            Json?     @map("avatar_json")
+  level                 Int       @default(1)
+  xp                    Int       @default(0)
+  /// Server-only age eligibility attribute — NEVER returned in API responses.
+  birthDate             DateTime  @map("birth_date") @db.Date
+  emailVerifiedAt       DateTime? @map("email_verified_at") @db.Timestamptz(3)
+  onboardingCompletedAt DateTime? @map("onboarding_completed_at") @db.Timestamptz(3)
+  suspendedAt           DateTime? @map("suspended_at") @db.Timestamptz(3)
+  suspendedUntil        DateTime? @map("suspended_until") @db.Timestamptz(3)
+  suspensionReason      String?   @map("suspension_reason") @db.VarChar(300)
+  restrictedScope       String?   @map("restricted_scope") @db.VarChar(32)
+  restrictedUntil       DateTime? @map("restricted_until") @db.Timestamptz(3)
+  restrictionReason     String?   @map("restriction_reason") @db.VarChar(300)
+  mfaEnabled            Boolean   @default(false) @map("mfa_enabled")
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  credential              Credential?
+  sessions                Session[]
+  emailVerificationTokens EmailVerificationToken[]
+  passwordResetTokens     PasswordResetToken[]
+  auditEvents             AuthenticationAuditEvent[]
+  privacySettings         UserPrivacySettings?
+  duoActiveSlot           DuoActiveSlot?
+  duoCooldown             DuoCooldown?
+  friendshipsLow          Friendship[]             @relation("FriendshipLow")
+  friendshipsHigh         Friendship[]             @relation("FriendshipHigh")
+  friendRequestsSent      FriendRequest[]          @relation("FriendReqSender")
+  friendRequestsReceived  FriendRequest[]          @relation("FriendReqRecipient")
+  duosLow                 DuoRelationship[]        @relation("DuoLow")
+  duosHigh                DuoRelationship[]        @relation("DuoHigh")
+  duoRequestsSent         DuoRequest[]             @relation("DuoReqSender")
+  duoRequestsReceived     DuoRequest[]             @relation("DuoReqRecipient")
+  blocksInitiated         BlockRelationship[]      @relation("BlockBlocker")
+  blocksReceived          BlockRelationship[]      @relation("BlockBlocked")
+  reportsFiled            Report[]                 @relation("ReportReporter")
+  reportsReceived         Report[]                 @relation("ReportTarget")
+  notifications           Notification[]
+  socialAuditEvents       SocialAuditEvent[]
+  matchPlayers            MatchPlayer[]
+  gameStats               PlayerGameStats[]
+  dailyQuests             DailyQuestProgress[]
+  roomInvitesSent         RoomInvite[]             @relation("RoomInviteSender")
+  roomInvitesReceived     RoomInvite[]             @relation("RoomInviteTarget")
+  matchEndedOutboxEvents  MatchEndedOutbox[]
+
+  @@index([role])
+  @@index([suspendedAt])
+  @@index([nickname])
+  @@map("users")
+}
+
+model Credential {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @unique @map("user_id") @db.Uuid
+  passwordHash      String   @map("password_hash") @db.Text
+  passwordUpdatedAt DateTime @default(now()) @map("password_updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("credentials")
+}
+
+model Session {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  tokenHash        String    @unique @map("token_hash") @db.Char(64)
+  reauthValidUntil DateTime? @map("reauth_valid_until") @db.Timestamptz(3)
+  mfaVerifiedAt    DateTime? @map("mfa_verified_at") @db.Timestamptz(3)
+  ipAddress        String?   @map("ip_address") @db.VarChar(64)
+  userAgent        String?   @map("user_agent") @db.VarChar(512)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt       DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model EmailVerificationToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash") @db.Char(64)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, consumedAt])
+  @@index([expiresAt])
+  @@map("email_verification_tokens")
+}
+
+model PasswordResetToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash") @db.Char(64)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, consumedAt])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model AuthenticationAuditEvent {
+  id        String       @id @default(uuid()) @db.Uuid
+  userId    String?      @map("user_id") @db.Uuid
+  eventType String       @map("event_type") @db.VarChar(64)
+  outcome   AuditOutcome
+  requestId String       @map("request_id") @db.VarChar(64)
+  ipAddress String?      @map("ip_address") @db.VarChar(64)
+  userAgent String?      @map("user_agent") @db.VarChar(512)
+  metadata  Json?
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([eventType, createdAt])
+  @@map("authentication_audit_events")
+}
+
+// ---------- Milestone 11 Social Domain ----------
+
+/// Canonical ordered friendship pair (user_low_uid < user_high_uid enforced in SQL CHECK).
+model Friendship {
+  id          String   @id @default(uuid()) @db.Uuid
+  userLowUid  String   @map("user_low_uid") @db.VarChar(12)
+  userHighUid String   @map("user_high_uid") @db.VarChar(12)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  userLow  User @relation("FriendshipLow", fields: [userLowUid], references: [uid], onDelete: Restrict)
+  userHigh User @relation("FriendshipHigh", fields: [userHighUid], references: [uid], onDelete: Restrict)
+
+  @@unique([userLowUid, userHighUid])
+  @@index([userLowUid])
+  @@index([userHighUid])
+  @@map("friendships")
+}
+
+model FriendRequest {
+  id           String       @id @default(uuid()) @db.Uuid
+  senderUid    String       @map("sender_uid") @db.VarChar(12)
+  recipientUid String       @map("recipient_uid") @db.VarChar(12)
+  status       RequestState @default(pending)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt   DateTime?    @map("resolved_at") @db.Timestamptz(3)
+
+  sender    User @relation("FriendReqSender", fields: [senderUid], references: [uid], onDelete: Restrict)
+  recipient User @relation("FriendReqRecipient", fields: [recipientUid], references: [uid], onDelete: Restrict)
+
+  @@index([recipientUid, status, createdAt])
+  @@index([senderUid, status, createdAt])
+  @@map("friend_requests")
+}
+
+model DuoRelationship {
+  id          String    @id @default(uuid()) @db.Uuid
+  userLowUid  String    @map("user_low_uid") @db.VarChar(12)
+  userHighUid String    @map("user_high_uid") @db.VarChar(12)
+  active      Boolean   @default(true)
+  streakDays  Int       @default(0) @map("streak_days")
+  startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  endedAt     DateTime? @map("ended_at") @db.Timestamptz(3)
+  endedByUid  String?   @map("ended_by_uid") @db.VarChar(12)
+
+  userLow     User            @relation("DuoLow", fields: [userLowUid], references: [uid], onDelete: Restrict)
+  userHigh    User            @relation("DuoHigh", fields: [userHighUid], references: [uid], onDelete: Restrict)
+  activeSlots DuoActiveSlot[]
+
+  @@index([userLowUid, active])
+  @@index([userHighUid, active])
+  @@map("duo_relationships")
+}
+
+/// Primary key on user_uid guarantees at most ONE active Duo per player at the DB level.
+model DuoActiveSlot {
+  userUid   String   @id @map("user_uid") @db.VarChar(12)
+  duoId     String   @map("duo_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User            @relation(fields: [userUid], references: [uid], onDelete: Cascade)
+  duo  DuoRelationship @relation(fields: [duoId], references: [id], onDelete: Cascade)
+
+  @@index([duoId])
+  @@map("duo_active_slots")
+}
+
+model DuoRequest {
+  id           String       @id @default(uuid()) @db.Uuid
+  senderUid    String       @map("sender_uid") @db.VarChar(12)
+  recipientUid String       @map("recipient_uid") @db.VarChar(12)
+  status       RequestState @default(pending)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt   DateTime?    @map("resolved_at") @db.Timestamptz(3)
+
+  sender    User @relation("DuoReqSender", fields: [senderUid], references: [uid], onDelete: Restrict)
+  recipient User @relation("DuoReqRecipient", fields: [recipientUid], references: [uid], onDelete: Restrict)
+
+  @@index([recipientUid, status, createdAt])
+  @@index([senderUid, status, createdAt])
+  @@map("duo_requests")
+}
+
+model DuoCooldown {
+  userUid       String   @id @map("user_uid") @db.VarChar(12)
+  cooldownUntil DateTime @map("cooldown_until") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userUid], references: [uid], onDelete: Cascade)
+
+  @@map("duo_cooldowns")
+}
+
+model BlockRelationship {
+  id         String   @id @default(uuid()) @db.Uuid
+  blockerUid String   @map("blocker_uid") @db.VarChar(12)
+  blockedUid String   @map("blocked_uid") @db.VarChar(12)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  blocker User @relation("BlockBlocker", fields: [blockerUid], references: [uid], onDelete: Restrict)
+  blocked User @relation("BlockBlocked", fields: [blockedUid], references: [uid], onDelete: Restrict)
+
+  @@unique([blockerUid, blockedUid])
+  @@index([blockedUid])
+  @@map("block_relationships")
+}
+
+model UserPrivacySettings {
+  userUid             String              @id @map("user_uid") @db.VarChar(12)
+  findableByNickname  Boolean             @default(true) @map("findable_by_nickname")
+  friendRequestPolicy FriendRequestPolicy @default(everyone) @map("friend_request_policy")
+  showOnlineStatus    Boolean             @default(true) @map("show_online_status")
+  readReceipts        Boolean             @default(true) @map("read_receipts")
+  notifyRequests      Boolean             @default(true) @map("notify_requests")
+  notifyInvites       Boolean             @default(true) @map("notify_invites")
+  notifyMessages      Boolean             @default(true) @map("notify_messages")
+  notifyAnnouncements Boolean             @default(true) @map("notify_announcements")
+  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userUid], references: [uid], onDelete: Cascade)
+
+  @@map("user_privacy_settings")
+}
+
+model Report {
+  id            String       @id @default(uuid()) @db.Uuid
+  reporterUid   String       @map("reporter_uid") @db.VarChar(12)
+  targetUid     String       @map("target_uid") @db.VarChar(12)
+  reason        ReportReason
+  note          String       @default("") @db.VarChar(500)
+  /// Moderator-only internal fields — NEVER projected to reporter or target users.
+  moderatorNote String?      @map("moderator_note") @db.Text
+  assignedToUid String?      @map("assigned_to_uid") @db.VarChar(12)
+  status        ReportStatus @default(received)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  reporter User @relation("ReportReporter", fields: [reporterUid], references: [uid], onDelete: Restrict)
+  target   User @relation("ReportTarget", fields: [targetUid], references: [uid], onDelete: Restrict)
+
+  @@index([reporterUid, createdAt])
+  @@index([targetUid, createdAt])
+  @@index([status, createdAt])
+  @@index([reporterUid, createdAt(sort: Desc), id(sort: Desc)], map: "reports_reporter_cursor_idx")
+  @@map("reports")
+}
+
+model Notification {
+  id           String           @id @default(uuid()) @db.Uuid
+  recipientUid String           @map("recipient_uid") @db.VarChar(12)
+  type         NotificationKind
+  title        String           @db.VarChar(160)
+  subtitle     String           @default("") @db.VarChar(240)
+  actorUid     String?          @map("actor_uid") @db.VarChar(12)
+  roomCode     String?          @map("room_code") @db.VarChar(6)
+  roomClosed   Boolean          @default(false) @map("room_closed")
+  requestId    String?          @map("request_id") @db.VarChar(64)
+  dedupeKey    String?          @unique @map("dedupe_key") @db.VarChar(160)
+  readAt       DateTime?        @map("read_at") @db.Timestamptz(3)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  recipient User @relation(fields: [recipientUid], references: [uid], onDelete: Restrict)
+
+  @@index([recipientUid, readAt, createdAt])
+  @@index([recipientUid, createdAt])
+  @@index([recipientUid, createdAt(sort: Desc), id(sort: Desc)], map: "notifications_recipient_cursor_idx")
+  @@map("notifications")
+}
+
+model SocialAuditEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  actorUid  String   @map("actor_uid") @db.VarChar(12)
+  targetUid String?  @map("target_uid") @db.VarChar(12)
+  eventType String   @map("event_type") @db.VarChar(64)
+  requestId String   @map("request_id") @db.VarChar(64)
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User @relation(fields: [actorUid], references: [uid], onDelete: Restrict)
+
+  @@index([actorUid, createdAt])
+  @@index([eventType, createdAt])
+  @@map("social_audit_events")
+}
+
+// ---------- Milestone 12 Authoritative Matches & Progression ----------
+
+enum MatchGameId {
+  tic_tac_toe
+  four_in_a_row
+  memory_match
+}
+
+enum MatchStatus {
+  win
+  forfeit
+  draw
+  void
+}
+
+enum MatchResultKind {
+  won
+  lost
+  draw
+  void
+}
+
+enum RoomInviteState {
+  pending
+  accepted
+  declined
+  cancelled
+  expired
+}
+
+model Match {
+  id          String      @id @db.Uuid
+  roomCode    String      @map("room_code") @db.VarChar(6)
+  gameId      MatchGameId @map("game_id")
+  status      MatchStatus
+  winnerUid   String?     @map("winner_uid") @db.VarChar(12)
+  moveCount   Int         @default(0) @map("move_count")
+  xpFinalized Boolean     @default(false) @map("xp_finalized")
+  startedAt   DateTime    @map("started_at") @db.Timestamptz(3)
+  endedAt     DateTime    @map("ended_at") @db.Timestamptz(3)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  players      MatchPlayer[]
+  outboxEvents MatchEndedOutbox[]
+
+  @@index([endedAt])
+  @@index([gameId, endedAt])
+  @@index([winnerUid, endedAt])
+  @@map("matches")
+}
+
+model MatchPlayer {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  matchId     String          @map("match_id") @db.Uuid
+  userUid     String          @map("user_uid") @db.VarChar(12)
+  seat        Int
+  result      MatchResultKind
+  score       Int             @default(0)
+  xpAwarded   Int             @default(0) @map("xp_awarded")
+  xpGrantedAt DateTime?       @map("xp_granted_at") @db.Timestamptz(3)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userUid], references: [uid], onDelete: Restrict)
+
+  @@unique([matchId, userUid])
+  @@unique([matchId, seat])
+  @@index([userUid, createdAt])
+  @@map("match_players")
+}
+
+model PlayerGameStats {
+  userUid   String      @map("user_uid") @db.VarChar(12)
+  gameId    MatchGameId @map("game_id")
+  wins      Int         @default(0)
+  draws     Int         @default(0)
+  losses    Int         @default(0)
+  updatedAt DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userUid], references: [uid], onDelete: Cascade)
+
+  @@id([userUid, gameId])
+  @@index([gameId, wins])
+  @@map("player_game_stats")
+}
+
+model DailyQuestProgress {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userUid       String    @map("user_uid") @db.VarChar(12)
+  utcDate       String    @map("utc_date") @db.Char(10)
+  questKey      String    @map("quest_key") @db.VarChar(48)
+  progress      Int       @default(0)
+  target        Int
+  xpReward      Int       @map("xp_reward")
+  rewardClaimed Boolean   @default(false) @map("reward_claimed")
+  claimedAt     DateTime? @map("claimed_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userUid], references: [uid], onDelete: Cascade)
+
+  @@unique([userUid, utcDate, questKey])
+  @@index([userUid, utcDate])
+  @@map("daily_quest_progress")
+}
+
+model RoomInvite {
+  id         String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roomCode   String          @map("room_code") @db.VarChar(6)
+  gameId     MatchGameId     @map("game_id")
+  inviterUid String          @map("inviter_uid") @db.VarChar(12)
+  targetUid  String          @map("target_uid") @db.VarChar(12)
+  status     RoomInviteState @default(pending)
+  expiresAt  DateTime        @map("expires_at") @db.Timestamptz(3)
+  resolvedAt DateTime?       @map("resolved_at") @db.Timestamptz(3)
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  inviter User @relation("RoomInviteSender", fields: [inviterUid], references: [uid], onDelete: Restrict)
+  target  User @relation("RoomInviteTarget", fields: [targetUid], references: [uid], onDelete: Restrict)
+
+  @@index([targetUid, status, expiresAt])
+  @@index([inviterUid, roomCode, status])
+  @@map("room_invites")
+}
+
+enum OutboxEventStatus {
+  pending
+  processing
+  delivered
+  failed
+}
+
+/// Durable transactional outbox for `match:ended` events.
+/// Written inside the exact PostgreSQL transaction as Match, MatchPlayer, stats, quests, and XP.
+model MatchEndedOutbox {
+  id            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Stable deterministic key: `match-ended:<matchId>:<recipientUid>`.
+  eventId       String            @unique @map("event_id") @db.VarChar(160)
+  matchId       String            @map("match_id") @db.Uuid
+  recipientUid  String            @map("recipient_uid") @db.VarChar(12)
+  payloadJson   Json              @map("payload_json")
+  status        OutboxEventStatus @default(pending)
+  attempts      Int               @default(0)
+  nextAttemptAt DateTime          @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lockedUntil   DateTime?         @map("locked_until") @db.Timestamptz(3)
+  /// Unique internal fencing token rotated on every atomic claim so stale workers cannot ack/retry newer leases.
+  leaseToken        String?           @map("lease_token") @db.Uuid
+  /// Independent per-attempt UUID sent in client `match:ended` envelopes (never exposes lease_token).
+  deliveryAttemptId String?           @map("delivery_attempt_id") @db.Uuid
+  lastError         String?           @map("last_error") @db.VarChar(240)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  deliveredAt   DateTime?         @map("delivered_at") @db.Timestamptz(3)
+
+  match     Match @relation(fields: [matchId], references: [id], onDelete: Restrict)
+  recipient User  @relation(fields: [recipientUid], references: [uid], onDelete: Restrict)
+
+  @@index([status, nextAttemptAt, lockedUntil])
+  @@index([recipientUid, status, createdAt])
+  @@index([matchId])
+  @@index([status, deliveredAt])
+  @@index([status, createdAt])
+  @@map("match_ended_outbox")
+}

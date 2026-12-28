@@ -1,0 +1,384 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, Download, Loader2, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { MockNotice } from "@/components/shared/mock-notice";
+import { SectionHeader } from "@/components/shared/section-header";
+import { PasswordField, TextField } from "@/components/shared/text-field";
+import { Button } from "@/components/ui/button";
+import { SettingsShell } from "@/features/settings/components/settings-shell";
+import { useMockAccountStore } from "@/stores/use-mock-account-store";
+import { useSettingsStore } from "@/stores/use-settings-store";
+import { useToastStore } from "@/stores/use-toast-store";
+
+export function AccountSettingsView() {
+  const email = useMockAccountStore((s) => s.email);
+  const emailVerified = useMockAccountStore((s) => s.emailVerified);
+  const setPendingVerificationEmail = useMockAccountStore((s) => s.setPendingVerificationEmail);
+
+  const exportState = useSettingsStore((s) => s.exportState);
+  const startMockExport = useSettingsStore((s) => s.startMockExport);
+  const completeMockExport = useSettingsStore((s) => s.completeMockExport);
+  const resetMockExport = useSettingsStore((s) => s.resetMockExport);
+
+  const deletionState = useSettingsStore((s) => s.deletionState);
+  const scheduleMockDeletion = useSettingsStore((s) => s.scheduleMockDeletion);
+  const cancelMockDeletion = useSettingsStore((s) => s.cancelMockDeletion);
+
+  const pushToast = useToastStore((s) => s.push);
+
+  // Change email mock state
+  const [newEmail, setNewEmail] = useState(email);
+  const [emailPassword, setEmailPassword] = useState("");
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailSaved, setEmailSaved] = useState<string | null>(null);
+
+  // Change password mock state (never persisted anywhere)
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSaved, setPwSaved] = useState<string | null>(null);
+
+  // Account deletion lifecycle mock state
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deletePwError, setDeletePwError] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  const exportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (exportTimerRef.current) clearTimeout(exportTimerRef.current);
+    };
+  }, []);
+
+  const handleChangeEmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmailSaved(null);
+    const trimmed = newEmail.trim();
+    if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      setEmailError("Enter a valid email address.");
+      return;
+    }
+    if (!emailPassword) {
+      setEmailError("Enter your current password to change email.");
+      return;
+    }
+    setEmailError(null);
+    setPendingVerificationEmail(trimmed, false);
+    setEmailPassword("");
+    setEmailSaved(`Verification link simulated for ${trimmed} (mock only — no email sent).`);
+    pushToast("Email update preview saved (no real email sent)", "success");
+  };
+
+  const handleChangePassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwSaved(null);
+    if (!currentPassword) {
+      setPwError("Enter your current password.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPwError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError("New passwords do not match.");
+      return;
+    }
+    setPwError(null);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setPwSaved("Password change UI preview completed — nothing was stored or changed.");
+    pushToast("Password change simulated (mock only)", "success");
+  };
+
+  const handleRequestExport = () => {
+    const nowLabel = new Date().toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "UTC",
+    });
+    const started = startMockExport(`${nowLabel} UTC`);
+    if (!started.ok) {
+      pushToast(started.message, "info");
+      return;
+    }
+    if (exportTimerRef.current) clearTimeout(exportTimerRef.current);
+    pushToast("Preparing mock data export preview…", "info");
+
+    exportTimerRef.current = setTimeout(() => {
+      const finished = completeMockExport();
+      if (finished.ok) {
+        pushToast("Mock export preview ready (no real file generated)", "success");
+      }
+    }, 1200);
+  };
+
+  const handleOpenDeleteConfirm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deletePassword) {
+      setDeletePwError("Enter your current password to continue.");
+      return;
+    }
+    setDeletePwError(null);
+    setConfirmDeleteOpen(true);
+  };
+
+  return (
+    <SettingsShell>
+      <MockNotice message="Mock account lifecycle only — real email verification, password hashing, data archive exports, and account deletion require the backend service and are NOT active in Milestone 6." />
+
+      {/* Email section */}
+      <section
+        aria-labelledby="account-email-heading"
+        className="rounded-[var(--radius-lg)] bg-bg-surface p-5 sm:p-6"
+      >
+        <SectionHeader id="account-email-heading" title="Email address" />
+        <p className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-text-secondary">
+          <span>
+            Current: <span className="dv-mono font-semibold text-text-primary">{email}</span>
+          </span>
+          <span className="whitespace-nowrap rounded-full border border-border-strong bg-bg-raised px-2 py-0.5 text-xs font-medium text-text-secondary">
+            {emailVerified ? "Verified (mock)" : "Unverified (mock)"}
+          </span>
+        </p>
+
+        <form onSubmit={handleChangeEmail} className="max-w-[440px] space-y-4" noValidate>
+          <TextField
+            label="New email address"
+            type="email"
+            autoComplete="email"
+            value={newEmail}
+            onChange={(e) => setNewEmail(e.target.value)}
+            error={emailError && emailError.includes("email") ? emailError : null}
+          />
+          <PasswordField
+            label="Current password"
+            autoComplete="current-password"
+            value={emailPassword}
+            onChange={(e) => setEmailPassword(e.target.value)}
+            helperText="Mock preview — password is never stored or transmitted."
+            error={emailError && emailError.includes("password") ? emailError : null}
+          />
+          <Button type="submit" variant="secondary">
+            Update email (preview)
+          </Button>
+
+          {emailSaved && (
+            <p className="flex items-start gap-2 text-sm text-success" role="status">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{emailSaved}</span>
+            </p>
+          )}
+        </form>
+      </section>
+
+      {/* Password section */}
+      <section
+        aria-labelledby="account-password-heading"
+        className="rounded-[var(--radius-lg)] bg-bg-surface p-5 sm:p-6"
+      >
+        <SectionHeader id="account-password-heading" title="Password" />
+        <form onSubmit={handleChangePassword} className="max-w-[440px] space-y-4" noValidate>
+          <PasswordField
+            label="Current password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+          />
+          <PasswordField
+            label="New password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            helperText="Use at least 8 characters."
+          />
+          <PasswordField
+            label="Confirm new password"
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            error={pwError}
+          />
+          <Button type="submit" variant="secondary">
+            Change password (preview)
+          </Button>
+
+          {pwSaved && (
+            <p className="flex items-start gap-2 text-sm text-success" role="status">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{pwSaved}</span>
+            </p>
+          )}
+        </form>
+      </section>
+
+      {/* Data export lifecycle UI */}
+      <section
+        aria-labelledby="account-export-heading"
+        className="rounded-[var(--radius-lg)] bg-bg-surface p-5 sm:p-6"
+      >
+        <SectionHeader id="account-export-heading" title="Download my data" />
+        <p className="max-w-[60ch] text-sm leading-6 text-text-secondary">
+          In production, DuoVerse packages your profile, match history, friendships, and chat
+          records into a downloadable export. This screen previews the request lifecycle only — no
+          real archive is generated or emailed.
+        </p>
+
+        <div className="mt-4">
+          {exportState.status === "idle" && (
+            <Button variant="secondary" onClick={handleRequestExport}>
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Request data export (preview)
+            </Button>
+          )}
+
+          {exportState.status === "preparing" && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-wrap items-center gap-3 rounded-[var(--radius-md)] border border-border-strong bg-bg-raised p-4"
+            >
+              <Loader2 className="h-5 w-5 animate-spin text-info motion-reduce:animate-none" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-semibold text-text-primary">
+                  Preparing mock export preview…
+                </p>
+                <p className="text-xs text-text-muted">
+                  Requested at {exportState.requestedAtLabel}. {exportState.disclaimer}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {exportState.status === "ready" && (
+            <div
+              role="status"
+              className="space-y-3 rounded-[var(--radius-md)] border border-success bg-bg-raised p-4"
+            >
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" aria-hidden="true" />
+                <div>
+                  <p className="text-sm font-semibold text-text-primary">
+                    Mock export ready (UI preview only)
+                  </p>
+                  <p className="mt-0.5 text-xs leading-5 text-text-secondary">
+                    Prepared at {exportState.requestedAtLabel}. Production exports will include{" "}
+                    <span className="dv-mono">profile.json</span>,{" "}
+                    <span className="dv-mono">matches.json</span>,{" "}
+                    <span className="dv-mono">friends.json</span>, and{" "}
+                    <span className="dv-mono">messages.json</span>. {exportState.disclaimer}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    pushToast(exportState.disclaimer, "info")
+                  }
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  Download preview notice
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const res = resetMockExport();
+                    if (!res.ok) pushToast(res.message, "info");
+                  }}
+                >
+                  Reset export state
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Account deletion lifecycle UI (14-day grace period mock) */}
+      <section
+        aria-labelledby="account-delete-heading"
+        className="rounded-[var(--radius-lg)] border border-danger/50 bg-bg-surface p-5 sm:p-6"
+      >
+        <SectionHeader id="account-delete-heading" title="Delete account" />
+
+        {deletionState.status === "scheduled_deletion" ? (
+          <div
+            role="status"
+            className="space-y-4 rounded-[var(--radius-md)] border border-danger bg-bg-raised p-4"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-bold text-text-primary">
+                  Deletion scheduled (mock preview only)
+                </p>
+                <p className="mt-1 text-sm leading-5 text-text-secondary">
+                  In production, your account would remain recoverable for 14 days until{" "}
+                  <span className="dv-mono font-semibold text-text-primary">
+                    {deletionState.scheduledDateLabel}
+                  </span>
+                  . No real account deletion has been queued.
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                const res = cancelMockDeletion();
+                if (res.ok) pushToast("Mock account deletion cancelled", "success");
+                else pushToast(res.message, "info");
+              }}
+            >
+              Cancel deletion
+            </Button>
+          </div>
+        ) : (
+          <form onSubmit={handleOpenDeleteConfirm} className="max-w-[440px] space-y-4" noValidate>
+            <p className="text-sm leading-6 text-text-secondary">
+              Deleting your account permanently removes your profile, avatar, and friends after a{" "}
+              <strong className="font-semibold text-text-primary">14-day cancellation window</strong>.
+              This UI simulates the request and cancel lifecycle locally only.
+            </p>
+            <PasswordField
+              label="Confirm with current password"
+              autoComplete="current-password"
+              value={deletePassword}
+              onChange={(e) => setDeletePassword(e.target.value)}
+              error={deletePwError}
+            />
+            <Button type="submit" variant="danger">
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              Request account deletion
+            </Button>
+          </form>
+        )}
+      </section>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="Schedule account deletion?"
+        description="Your account enters a 14-day grace period before permanent deletion, and you can cancel anytime during those 14 days. This is a mock UI lifecycle preview only — no real account is deleted."
+        confirmLabel="Delete my account"
+        cancelLabel="Keep my account"
+        variant="danger"
+        onConfirm={() => {
+          const res = scheduleMockDeletion();
+          setDeletePassword("");
+          setConfirmDeleteOpen(false);
+          pushToast(
+            res.ok ? "Mock deletion scheduled (14-day cancel preview)" : res.message,
+            "info",
+          );
+        }}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
+    </SettingsShell>
+  );
+}

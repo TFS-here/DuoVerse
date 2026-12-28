@@ -1,0 +1,762 @@
+import { randomUUID } from "node:crypto";
+import { Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
+import {
+  ConnectedSocket,
+  MessageBody,
+  type OnGatewayConnection,
+  type OnGatewayDisconnect,
+  type OnGatewayInit,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
+} from "@nestjs/websockets";
+import Redis from "ioredis";
+import type { DefaultEventsMap, Namespace, Socket } from "socket.io";
+import {
+  CONTRACT_VERSION,
+  MatchActionCommandSchema,
+  MatchEndedAckSchema,
+  MatchmakingJoinCommandSchema,
+  MatchRematchVoteCommandSchema,
+  REALTIME_NAMESPACE,
+  RoomChatSendCommandSchema,
+  RoomCreateCommandSchema,
+  RoomInviteRespondCommandSchema,
+  RoomInviteSendCommandSchema,
+  RoomJoinCommandSchema,
+  RoomLeaveCommandSchema,
+  RoomReadyCommandSchema,
+  RoomResyncCommandSchema,
+  RoomSelectGameCommandSchema,
+  type MatchEndedDeliveryEnvelopeDTO,
+  type MatchEndedEventDTO,
+  type RoomStateDTO,
+  type SocketAck,
+} from "@duoverse/contracts";
+import type { z } from "zod";
+import {
+  AUTH_REPOSITORY,
+  RATE_LIMITER,
+  SESSION_COOKIE_NAME,
+} from "../auth/auth.constants";
+import type { AuthRepository, RateLimiter } from "../auth/auth.types";
+import { sha256Hex } from "../auth/crypto.util";
+import { RealtimeInfraStatusService } from "../cache/realtime-infra-status.service";
+import { ApiException } from "../common/api-exception";
+import { APP_ENV } from "../config/config.module";
+import type { AppEnv } from "../config/env.schema";
+import { StructuredLoggerService } from "../observability/structured-logger.service";
+import { GamesService } from "../games/games.service";
+import { isUserCurrentlySuspended } from "../social/social.constants";
+import { DistributedTimerService } from "./distributed-timer.service";
+import { MatchmakingService } from "./matchmaking.service";
+import { OutboxRelayService } from "./outbox-relay.service";
+import { PresenceService } from "./presence.service";
+import {
+  CONTROL_DISCONNECT_CHANNEL,
+  extractCookieValue,
+  REALTIME_KV_STORE,
+  REALTIME_RATE_LIMITS,
+} from "./realtime.constants";
+import type { ControlDisconnectEvent, RealtimeKvStore } from "./realtime.types";
+import { RoomsService } from "./rooms.service";
+
+export interface AuthedSocketData {
+  uid: string;
+  sessionId: string;
+  /** Server-memory-only SHA-256 hash used to fail-closed re-verify session status on every command. */
+  sessionTokenHash: string;
+  nickname: string;
+  emailVerified: boolean;
+  activeRoomCode: string | null;
+}
+
+const CONTROL_SUB_RETRY_MS = 2_000;
+
+type AuthedSocket = Socket<DefaultEventsMap, DefaultEventsMap, DefaultEventsMap, AuthedSocketData>;
+
+function okAck<T>(data: T): SocketAck<T> {
+  return { ok: true, data, serverTimeIso: new Date().toISOString() };
+}
+
+function errAck(
+  code: string,
+  message: string,
+  retryAfterSeconds?: number,
+): SocketAck<never> {
+  return {
+    ok: false,
+    error: {
+      code,
+      message,
+      requestId: randomUUID(),
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+    },
+  };
+}
+
+/**
+ * Authenticated Socket.IO `/realtime` gateway.
+ * - Zero process-local authoritative timer Maps (uses Redis-backed `DistributedTimerService`).
+ * - Broadcasts authoritative state strictly AFTER Redis Lua CAS commits succeed.
+ * - Replays pending `match:ended` outbox entries on connect/reconnect using stable `eventId`.
+ */
+@Injectable()
+@WebSocketGateway({ namespace: REALTIME_NAMESPACE })
+export class RealtimeGateway
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
+{
+  @WebSocketServer()
+  private server!: Namespace;
+
+  private readonly allowedOrigins: Set<string>;
+  private readonly controlSub: Redis;
+  private controlRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroyed = false;
+
+  constructor(
+    @Inject(APP_ENV) private readonly env: AppEnv,
+    @Inject(AUTH_REPOSITORY) private readonly authRepo: AuthRepository,
+    @Inject(RATE_LIMITER) private readonly rateLimiter: RateLimiter,
+    @Inject(REALTIME_KV_STORE) private readonly kv: RealtimeKvStore,
+    private readonly presence: PresenceService,
+    private readonly rooms: RoomsService,
+    private readonly matchmaking: MatchmakingService,
+    private readonly timerService: DistributedTimerService,
+    private readonly outboxRelay: OutboxRelayService,
+    private readonly gamesService: GamesService,
+    private readonly logger: StructuredLoggerService,
+    private readonly infraStatus: RealtimeInfraStatusService,
+  ) {
+    this.allowedOrigins = new Set(env.ALLOWED_ORIGINS);
+    this.controlSub = new Redis(env.REDIS_URL, {
+      lazyConnect: true,
+      maxRetriesPerRequest: 1,
+      connectTimeout: 2_000,
+      retryStrategy: (times) => (this.destroyed ? null : Math.min(times * 250, 5_000)),
+    });
+    this.controlSub.on("ready", () => {
+      if (this.env.NODE_ENV !== "test" && !this.destroyed) {
+        void this.subscribeControlChannel();
+      }
+    });
+    this.controlSub.on("close", () => {
+      this.infraStatus.setControlSubscribed(false);
+    });
+    this.controlSub.on("end", () => {
+      this.infraStatus.setControlSubscribed(false);
+    });
+    this.controlSub.on("error", (err) => {
+      this.infraStatus.setControlSubscribed(false);
+      this.logger.warn("realtime_control_sub_error", { errorName: err.name });
+    });
+    this.controlSub.on("message", (_channel, raw) => {
+      try {
+        const event = JSON.parse(raw) as ControlDisconnectEvent;
+        void this.forceDisconnectUser(event);
+      } catch {
+        this.logger.warn("realtime_control_bad_payload", {});
+      }
+    });
+  }
+
+  afterInit(): void {
+    void this.initControlSubscriber();
+    this.timerService.start({
+      onRoomUpdated: (dto) => this.emitRoomState(dto),
+      onMatchStarted: (dto) => {
+        this.emitRoomState(dto);
+        for (const slot of dto.slots) {
+          if (slot) {
+            void this.presence.setInMatch(slot.player.uid, true).then((u) => this.broadcastPresence(u));
+          }
+        }
+      },
+      onMatchEnded: (events) => this.emitMatchEnded(events),
+    });
+    this.outboxRelay.start((uid, envelope) => this.deliverMatchEndedToUser(uid, envelope));
+  }
+
+  private scheduleControlRetry(): void {
+    if (this.destroyed || this.env.NODE_ENV === "test" || this.controlRetryTimer) return;
+    this.controlRetryTimer = setTimeout(() => {
+      this.controlRetryTimer = null;
+      void this.initControlSubscriber();
+    }, CONTROL_SUB_RETRY_MS);
+  }
+
+  private async subscribeControlChannel(): Promise<void> {
+    try {
+      await this.controlSub.subscribe(CONTROL_DISCONNECT_CHANNEL);
+      this.infraStatus.setControlSubscribed(true);
+    } catch {
+      this.infraStatus.setControlSubscribed(false);
+      this.logger.warn("realtime_control_sub_subscribe_failed", {});
+      this.scheduleControlRetry();
+    }
+  }
+
+  private async initControlSubscriber(): Promise<void> {
+    if (this.destroyed || this.env.NODE_ENV === "test") return;
+    try {
+      if (this.controlSub.status === "wait") {
+        await this.controlSub.connect();
+      }
+      if (this.controlSub.status === "ready") {
+        await this.subscribeControlChannel();
+      } else {
+        this.scheduleControlRetry();
+      }
+    } catch {
+      this.infraStatus.setControlSubscribed(false);
+      this.logger.warn("realtime_control_sub_connect_failed", {});
+      this.scheduleControlRetry();
+    }
+  }
+
+  async forceDisconnectUser(event: ControlDisconnectEvent): Promise<void> {
+    if (!this.server) return;
+    const sockets = await this.server.in(`user:${event.uid}`).fetchSockets();
+    for (const sock of sockets) {
+      const sData = sock.data as Partial<AuthedSocketData>;
+      if (!event.sessionId || sData.sessionId === event.sessionId) {
+        sock.emit("system:session_revoked", { reason: event.reason });
+        sock.disconnect(true);
+      }
+    }
+  }
+
+  async authenticateHandshake(handshake: {
+    headers: { origin?: string; cookie?: string };
+    auth?: { contractVersion?: unknown };
+  }): Promise<
+    | { ok: true; data: AuthedSocketData }
+    | { ok: false; reason: string }
+  > {
+    const origin = handshake.headers.origin;
+    if (!origin || !this.allowedOrigins.has(origin)) {
+      return { ok: false, reason: "ORIGIN_DENIED" };
+    }
+    if (handshake.auth?.contractVersion !== CONTRACT_VERSION) {
+      return { ok: false, reason: "UNSUPPORTED_CONTRACT" };
+    }
+    const rawSession = extractCookieValue(handshake.headers.cookie, SESSION_COOKIE_NAME);
+    if (!rawSession) {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+    const tokenHash = sha256Hex(rawSession);
+    const authCtx = await this.authRepo.findActiveSessionByTokenHash(tokenHash, new Date());
+    if (!authCtx) {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+    if (isUserCurrentlySuspended(authCtx.user, new Date())) {
+      return { ok: false, reason: "ACCOUNT_SUSPENDED" };
+    }
+
+    return {
+      ok: true,
+      data: {
+        uid: authCtx.user.uid,
+        sessionId: authCtx.session.id,
+        sessionTokenHash: tokenHash,
+        nickname: authCtx.user.nickname ?? "Player",
+        emailVerified: authCtx.user.emailVerifiedAt !== null,
+        activeRoomCode: null,
+      },
+    };
+  }
+
+  /**
+   * Fail-closed active session & suspension validation on every Socket.IO command.
+   * Ensures revoked/suspended sockets cannot keep acting even if Pub/Sub disconnect messages drop.
+   */
+  private async validateActiveSocketSession(
+    socket: AuthedSocket,
+  ): Promise<SocketAck<never> | null> {
+    const actor = socket.data;
+    if (!actor?.uid || !actor.sessionTokenHash) {
+      return errAck("UNAUTHENTICATED", "Authentication required.");
+    }
+    try {
+      const now = new Date();
+      const authCtx = await this.authRepo.findActiveSessionByTokenHash(actor.sessionTokenHash, now);
+      if (!authCtx) {
+        socket.emit("system:session_revoked", { reason: "revoked" });
+        socket.disconnect(true);
+        return errAck("UNAUTHENTICATED", "Session expired or revoked.");
+      }
+      if (isUserCurrentlySuspended(authCtx.user, now)) {
+        socket.emit("system:session_revoked", { reason: "suspended" });
+        socket.disconnect(true);
+        return errAck("ACCOUNT_SUSPENDED", "Your account is currently suspended.");
+      }
+      actor.emailVerified = authCtx.user.emailVerifiedAt !== null;
+      return null;
+    } catch (error) {
+      this.logger.warn("realtime_session_recheck_failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      return errAck("INTERNAL_ERROR", "Authentication check temporarily unavailable.");
+    }
+  }
+
+  async handleConnection(socket: AuthedSocket): Promise<void> {
+    const auth = await this.authenticateHandshake(socket.handshake);
+    if (!auth.ok) {
+      socket.emit("system:error", { code: auth.reason });
+      socket.disconnect(true);
+      return;
+    }
+
+    socket.data = auth.data;
+    await socket.join(`user:${auth.data.uid}`);
+
+    const update = await this.presence.handleConnect(auth.data.uid, socket.id);
+    this.broadcastPresence(update);
+
+    const friendsPresence = await this.presence.getVisibleFriendPresenceSnapshot(auth.data.uid);
+    socket.emit("presence:snapshot", { items: friendsPresence });
+
+    // Replay any pending/expired-lease match:ended outbox events via the unified OutboxRelayService.
+    // Never emits directly or marks delivered before receiving an authenticated `match:ended_ack`.
+    await this.outboxRelay.dispatchForRecipient(auth.data.uid);
+  }
+
+  async handleDisconnect(socket: AuthedSocket): Promise<void> {
+    const uid = socket.data?.uid;
+    if (!uid) return;
+
+    const update = await this.presence.handleDisconnect(uid, socket.id);
+    this.broadcastPresence(update);
+
+    const activeCode = socket.data?.activeRoomCode ?? (await this.kv.getUserActiveRoom(uid));
+    if (activeCode) {
+      const remainingSessions = await this.kv.countPresenceSessions(uid);
+      if (remainingSessions === 0) {
+        const roomState = await this.rooms.markDisconnected(uid, activeCode);
+        if (roomState) {
+          this.server.to(`room:${activeCode}`).emit("room:state", { room: roomState });
+        }
+      }
+    }
+  }
+
+  private broadcastPresence(update: { recipients: string[]; event: unknown | null }): void {
+    if (!this.server || !update.event) return;
+    for (const friendUid of update.recipients) {
+      this.server.to(`user:${friendUid}`).emit("presence:update", update.event);
+    }
+  }
+
+  private emitRoomState(dto: RoomStateDTO): void {
+    if (!this.server) return;
+    this.server.to(`room:${dto.code}`).emit("room:state", { room: dto });
+    if (dto.match) {
+      this.server.to(`room:${dto.code}`).emit("match:state", {
+        code: dto.code,
+        matchId: dto.match.id,
+        version: dto.version,
+        gameId: dto.match.gameId,
+        turnUid: dto.match.turnUid,
+        deadlineIso: dto.deadlineIso,
+        board: dto.match.board,
+        scores: dto.match.scores,
+        pendingMismatch: dto.match.pendingMismatch,
+        outcome: dto.match.outcome,
+      });
+    }
+  }
+
+  /**
+   * Attempts delivery of a `MatchEndedDeliveryEnvelopeDTO` to active sockets across pods.
+   * Returns `true` strictly when ≥1 socket existed and emit was dispatched — NEVER proves receipt!
+   * The outbox row remains `processing` until an authenticated `match:ended_ack` arrives.
+   */
+  private async deliverMatchEndedToUser(
+    uid: string,
+    envelope: MatchEndedDeliveryEnvelopeDTO,
+  ): Promise<boolean> {
+    if (!this.server) return false;
+    const sockets = await this.server.in(`user:${uid}`).fetchSockets();
+    if (sockets.length === 0) return false;
+    this.server.to(`user:${uid}`).emit("match:ended", envelope);
+    return true;
+  }
+
+  private emitMatchEnded(events?: Array<{ uid: string; event: MatchEndedEventDTO }>): void {
+    if (!this.server || !events || events.length === 0) return;
+    for (const item of events) {
+      void this.presence.setInMatch(item.uid, false).then((u) => this.broadcastPresence(u));
+    }
+    // Single unified dispatch lifecycle: claim + envelope + await client `match:ended_ack`.
+    void this.outboxRelay.pollOnce();
+  }
+
+  private async runSafeCommand<TSchema extends z.ZodTypeAny, TOut>(
+    socket: AuthedSocket,
+    bucket: keyof typeof REALTIME_RATE_LIMITS,
+    schema: TSchema,
+    rawPayload: unknown,
+    opts: { requireVerified?: boolean },
+    handler: (parsed: z.infer<TSchema>, actor: AuthedSocketData) => Promise<TOut>,
+  ): Promise<SocketAck<TOut>> {
+    const sessionErr = await this.validateActiveSocketSession(socket);
+    if (sessionErr) return sessionErr;
+    const actor = socket.data;
+    if (opts.requireVerified && !actor.emailVerified) {
+      return errAck("EMAIL_UNVERIFIED", "Verify your email address before playing.");
+    }
+    const cfg = REALTIME_RATE_LIMITS[bucket];
+    const limit = await this.rateLimiter.consume(
+      `ws:${bucket}:${actor.uid}`,
+      cfg.limit,
+      cfg.windowSeconds,
+    );
+    if (!limit.allowed) {
+      return errAck("RATE_LIMITED", "Too many requests.", limit.retryAfterSeconds);
+    }
+
+    const parsed = schema.safeParse(rawPayload);
+    if (!parsed.success) {
+      return errAck("VALIDATION_ERROR", "Invalid event payload.");
+    }
+
+    try {
+      const data = await handler(parsed.data, actor);
+      return okAck(data);
+    } catch (error) {
+      if (error instanceof ApiException) {
+        return errAck(error.code, error.message, error.retryAfterSeconds);
+      }
+      this.logger.warn("realtime_command_failed", {
+        bucket,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      return errAck("INTERNAL_ERROR", "Something went wrong. Please try again.");
+    }
+  }
+
+  @SubscribeMessage("presence:heartbeat")
+  async onHeartbeat(@ConnectedSocket() socket: AuthedSocket): Promise<SocketAck<{ ok: true }>> {
+    const sessionErr = await this.validateActiveSocketSession(socket);
+    if (sessionErr) return sessionErr;
+    await this.presence.handleHeartbeat(socket.data.uid, socket.id);
+    return okAck({ ok: true });
+  }
+
+  @SubscribeMessage("room:create")
+  async onRoomCreate(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomCreate",
+      RoomCreateCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const room = await this.rooms.createRoom(actor.uid, data.gameId);
+        actor.activeRoomCode = room.code;
+        await socket.join(`room:${room.code}`);
+        this.emitRoomState(room);
+        return { room };
+      },
+    );
+  }
+
+  @SubscribeMessage("room:join")
+  async onRoomJoin(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomJoin",
+      RoomJoinCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const room = await this.rooms.joinRoom(actor.uid, data.code);
+        actor.activeRoomCode = room.code;
+        await socket.join(`room:${room.code}`);
+        this.emitRoomState(room);
+        return { room };
+      },
+    );
+  }
+
+  @SubscribeMessage("room:leave")
+  async onRoomLeave(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomAction",
+      RoomLeaveCommandSchema,
+      payload,
+      {},
+      async (data, actor) => {
+        const res = await this.rooms.leaveRoom(actor.uid, data.code);
+        actor.activeRoomCode = null;
+        await socket.leave(`room:${data.code}`);
+        if (res.endedEvents) this.emitMatchEnded(res.endedEvents);
+        if (res.room) {
+          this.server.to(`room:${data.code}`).emit("room:state", {
+            room: await this.rooms.getRoomForPlayer(res.room.hostUid, data.code),
+          });
+        }
+        return { ok: true as const };
+      },
+    );
+  }
+
+  @SubscribeMessage("room:ready")
+  async onRoomReady(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomAction",
+      RoomReadyCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const res = await this.rooms.setReady(actor.uid, data.code, data.ready, data.expectedVersion);
+        this.emitRoomState(res.dto);
+        return { version: res.dto.version };
+      },
+    );
+  }
+
+  @SubscribeMessage("room:select_game")
+  async onSelectGame(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomAction",
+      RoomSelectGameCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const room = await this.rooms.selectGame(actor.uid, data.code, data.gameId, data.expectedVersion);
+        this.emitRoomState(room);
+        return { version: room.version };
+      },
+    );
+  }
+
+  @SubscribeMessage("room:resync")
+  async onResync(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomAction",
+      RoomResyncCommandSchema,
+      payload,
+      {},
+      async (data, actor) => {
+        const room = await this.rooms.getRoomForPlayer(actor.uid, data.code);
+        if (room.slots.some((s) => s?.player.uid === actor.uid)) {
+          actor.activeRoomCode = room.code;
+          await socket.join(`room:${room.code}`);
+        }
+        return { room };
+      },
+    );
+  }
+
+  @SubscribeMessage("room:chat_send")
+  async onChatSend(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomChat",
+      RoomChatSendCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const room = await this.kv.getRoom(data.code);
+        if (!room) {
+          throw new ApiException({
+            status: 404,
+            code: "ROOM_NOT_FOUND",
+            message: "Room not found.",
+          });
+        }
+        const message = this.rooms.sendPresetChat(actor.uid, room, data.phraseId);
+        this.server.to(`room:${data.code}`).emit("room:chat_message", { code: data.code, message });
+        return { message };
+      },
+    );
+  }
+
+  @SubscribeMessage("room:invite_send")
+  async onInviteSend(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomInvite",
+      RoomInviteSendCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const invite = await this.rooms.sendInvite(actor.uid, data.code, data.targetUid);
+        this.server.to(`user:${data.targetUid}`).emit("room:invite_received", { invite });
+        return { invite };
+      },
+    );
+  }
+
+  @SubscribeMessage("room:invite_accept")
+  async onInviteAccept(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomJoin",
+      RoomInviteRespondCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const room = await this.rooms.acceptInvite(actor.uid, data.inviteId);
+        actor.activeRoomCode = room.code;
+        await socket.join(`room:${room.code}`);
+        this.emitRoomState(room);
+        return { room };
+      },
+    );
+  }
+
+  @SubscribeMessage("room:invite_decline")
+  async onInviteDecline(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomAction",
+      RoomInviteRespondCommandSchema,
+      payload,
+      {},
+      async (data, actor) => {
+        await this.rooms.declineInvite(actor.uid, data.inviteId);
+        return { ok: true as const };
+      },
+    );
+  }
+
+  @SubscribeMessage("match:action")
+  async onMatchAction(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "matchAction",
+      MatchActionCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const res = await this.rooms.applyMatchAction(actor.uid, data);
+        if (!res.replayed && res.dto) {
+          this.emitRoomState(res.dto);
+          if (res.endedEvents && res.endedEvents.length > 0) {
+            this.emitMatchEnded(res.endedEvents);
+          }
+        }
+        return { version: res.version };
+      },
+    );
+  }
+
+  @SubscribeMessage("match:ended_ack")
+  async onMatchEndedAck(
+    @ConnectedSocket() socket: AuthedSocket,
+    @MessageBody() payload: unknown,
+  ) {
+    return this.runSafeCommand(
+      socket,
+      "matchEndedAck",
+      MatchEndedAckSchema,
+      payload,
+      {},
+      async (data, actor) => {
+        const res = await this.gamesService.acknowledgeOutboxByClient({
+          eventId: data.eventId,
+          recipientUid: actor.uid,
+          deliveryAttemptId: data.deliveryAttemptId,
+          ackedAt: new Date(),
+        });
+        if (!res.ok) {
+          if (res.status === "rejected_not_found") {
+            throw new ApiException({
+              status: 404,
+              code: "MATCH_NOT_FOUND",
+              message: "Event not found.",
+            });
+          }
+          if (res.status === "rejected_forbidden") {
+            throw new ApiException({
+              status: 403,
+              code: "FORBIDDEN_ROLE",
+              message: "Not authorized to acknowledge this event.",
+            });
+          }
+          throw new ApiException({
+            status: 409,
+            code: "VERSION_CONFLICT",
+            message: "Delivery attempt is stale or expired.",
+          });
+        }
+        return { status: res.status };
+      },
+    );
+  }
+
+  @SubscribeMessage("match:rematch_vote")
+  async onRematchVote(@ConnectedSocket() socket: AuthedSocket, @MessageBody() payload: unknown) {
+    return this.runSafeCommand(
+      socket,
+      "roomAction",
+      MatchRematchVoteCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const res = await this.rooms.voteRematch(
+          actor.uid,
+          data.code,
+          data.matchId,
+          data.wantsRematch,
+        );
+        this.emitRoomState(res.dto);
+        return { ok: true as const };
+      },
+    );
+  }
+
+  @SubscribeMessage("matchmaking:join")
+  async onMatchmakingJoin(
+    @ConnectedSocket() socket: AuthedSocket,
+    @MessageBody() payload: unknown,
+  ) {
+    return this.runSafeCommand(
+      socket,
+      "matchmaking",
+      MatchmakingJoinCommandSchema,
+      payload,
+      { requireVerified: true },
+      async (data, actor) => {
+        const res = await this.matchmaking.joinQueue(actor.uid, data.gameId);
+        if (res.status === "matched" && res.matchedEvents) {
+          for (const item of res.matchedEvents) {
+            this.server.to(`user:${item.uid}`).emit("matchmaking:matched", item.event);
+          }
+        }
+        return res.queueStatus;
+      },
+    );
+  }
+
+  @SubscribeMessage("matchmaking:cancel")
+  async onMatchmakingCancel(@ConnectedSocket() socket: AuthedSocket) {
+    const sessionErr = await this.validateActiveSocketSession(socket);
+    if (sessionErr) return sessionErr;
+    const res = await this.matchmaking.cancelQueue(socket.data.uid);
+    return okAck(res);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.destroyed = true;
+    this.infraStatus.setControlSubscribed(false);
+    if (this.controlRetryTimer) {
+      clearTimeout(this.controlRetryTimer);
+      this.controlRetryTimer = null;
+    }
+    if (this.controlSub.status !== "end") {
+      try {
+        await this.controlSub.quit();
+      } catch {
+        this.controlSub.disconnect();
+      }
+    }
+  }
+}

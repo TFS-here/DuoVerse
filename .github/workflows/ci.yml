@@ -1,0 +1,219 @@
+name: DuoVerse CI (Gate 0 Baseline)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality-and-build:
+    name: Lint, Typecheck, Unit Tests & Builds
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://ci_dummy:ci_dummy@127.0.0.1:5432/ci_dummy
+      NEXT_PUBLIC_API_MODE: mock
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate & generate Prisma Client
+        run: |
+          pnpm --filter @duoverse/api prisma:validate
+          pnpm --filter @duoverse/api prisma:generate
+
+      - name: Build & test shared packages
+        run: |
+          pnpm contracts:build
+          pnpm contracts:test
+          pnpm engines:build
+          pnpm engines:test
+
+      - name: Build & test API
+        run: |
+          pnpm api:build
+          pnpm api:test
+
+      - name: Run frontend unit tests, typecheck, lint & production build
+        run: |
+          pnpm test
+          pnpm typecheck:all
+          pnpm lint
+          pnpm build
+
+  integration-tests:
+    name: PostgreSQL 16 & Redis 7 Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: duoverse
+          POSTGRES_PASSWORD: ci_ephemeral_pg_password
+          POSTGRES_DB: duoverse_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U duoverse -d duoverse_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://duoverse:ci_ephemeral_pg_password@127.0.0.1:5432/duoverse_test
+      REDIS_URL: redis://127.0.0.1:6379
+      RUN_DB_TESTS: "1"
+      RUN_REDIS_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Start Redis 7 with AOF & noeviction
+        run: |
+          docker run -d --name ci-redis -p 6379:6379 \
+            redis:7-alpine \
+            redis-server --appendonly yes --maxmemory-policy noeviction
+          for i in $(seq 1 20); do
+            if docker exec ci-redis redis-cli ping | grep -q PONG; then break; fi
+            sleep 1
+          done
+          docker exec ci-redis redis-cli CONFIG GET appendonly | grep -q yes
+          docker exec ci-redis redis-cli CONFIG GET maxmemory-policy | grep -q noeviction
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages & generate Prisma Client
+        run: |
+          pnpm contracts:build
+          pnpm engines:build
+          pnpm --filter @duoverse/api prisma:generate
+
+      - name: Apply committed migrations (never migrate dev)
+        run: |
+          pnpm --filter @duoverse/api exec prisma migrate deploy
+          pnpm --filter @duoverse/api exec prisma migrate status
+
+      - name: Verify raw SQL partial indexes & CHECK constraints exist
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "
+            DO \$\$
+            BEGIN
+              ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'friend_requests_pending_pair_key'), 'Missing friend_requests_pending_pair_key';
+              ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'duo_requests_pending_pair_key'), 'Missing duo_requests_pending_pair_key';
+              ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'room_invites_pending_pair_key'), 'Missing room_invites_pending_pair_key';
+              ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'notifications_recipient_cursor_idx'), 'Missing notifications_recipient_cursor_idx';
+              ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'reports_reporter_cursor_idx'), 'Missing reports_reporter_cursor_idx';
+              ASSERT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'match_ended_outbox_status_created_at_idx'), 'Missing match_ended_outbox_status_created_at_idx';
+              ASSERT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'friendships_ordered_pair_check'), 'Missing friendships_ordered_pair_check';
+              ASSERT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'duo_relationships_ordered_pair_check'), 'Missing duo_relationships_ordered_pair_check';
+              ASSERT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'match_ended_outbox_match_id_fkey' AND confdeltype = 'r'), 'match_ended_outbox_match_id_fkey must be RESTRICT';
+            END \$\$;
+          "
+
+      - name: Compile & execute real PostgreSQL and Redis integration suites
+        run: |
+          pnpm --filter @duoverse/api exec tsc -p tsconfig.test.json
+          pnpm --filter @duoverse/api exec node --test \
+            dist-test/test/social.postgres.integration.spec.js \
+            dist-test/test/realtime.infra.integration.spec.js
+
+      - name: Stop CI Redis container
+        if: always()
+        run: docker rm -f ci-redis || true
+
+  docker-api-smoke:
+    name: Docker API Build & Production Readiness Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build @duoverse/api Docker image
+        run: docker build -f apps/api/Dockerfile -t duoverse-api:ci .
+
+      - name: Start isolated network with Postgres 16, Redis 7, migrations & API container
+        run: |
+          docker network create dv-ci-net
+          docker run -d --name dv-ci-pg --network dv-ci-net \
+            -e POSTGRES_USER=duoverse \
+            -e POSTGRES_PASSWORD=ci_ephemeral_pg_password \
+            -e POSTGRES_DB=duoverse_smoke \
+            postgres:16-alpine
+          docker run -d --name dv-ci-redis --network dv-ci-net \
+            redis:7-alpine \
+            redis-server --appendonly yes --maxmemory-policy noeviction
+
+          for i in $(seq 1 20); do
+            if docker exec dv-ci-pg pg_isready -U duoverse -d duoverse_smoke; then break; fi
+            sleep 1
+          done
+          for i in $(seq 1 20); do
+            if docker exec dv-ci-redis redis-cli ping | grep -q PONG; then break; fi
+            sleep 1
+          done
+
+          docker run --rm --network dv-ci-net \
+            -e DATABASE_URL=postgresql://duoverse:ci_ephemeral_pg_password@dv-ci-pg:5432/duoverse_smoke \
+            duoverse-api:ci \
+            ./apps/api/node_modules/.bin/prisma migrate deploy --schema=apps/api/prisma/schema.prisma
+
+          docker run -d --name dv-ci-api --network dv-ci-net -p 4000:4000 \
+            -e NODE_ENV=production \
+            -e PORT=4000 \
+            -e HOST=0.0.0.0 \
+            -e DATABASE_URL=postgresql://duoverse:ci_ephemeral_pg_password@dv-ci-pg:5432/duoverse_smoke \
+            -e REDIS_URL=redis://dv-ci-redis:6379 \
+            -e SESSION_SECRET=ci-ephemeral-session-secret-not-for-production-use-32c \
+            -e ALLOWED_ORIGINS=https://app.example.test \
+            -e EMAIL_PROVIDER=resend \
+            -e EMAIL_API_KEY=ci_dummy_not_real \
+            -e EMAIL_FROM="DuoVerse <noreply@example.test>" \
+            duoverse-api:ci
+
+      - name: Verify /api/v1/health and /api/v1/health/ready
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:4000/api/v1/health; then break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:4000/api/v1/health
+          READY_JSON=$(curl -sf http://127.0.0.1:4000/api/v1/health/ready)
+          echo "$READY_JSON"
+          echo "$READY_JSON" | node -e '
+            const fs = require("fs");
+            const data = JSON.parse(fs.readFileSync(0, "utf8"));
+            if (data.status !== "ready") process.exit(1);
+            for (const k of ["database", "redis", "socketioAdapter", "controlChannel"]) {
+              if (!data.checks || !data.checks[k] || data.checks[k].ok !== true) {
+                console.error("Readiness check failed for:", k);
+                process.exit(1);
+              }
+            }
+          '
+
+      - name: Cleanup smoke containers
+        if: always()
+        run: |
+          docker logs dv-ci-api || true
+          docker rm -f dv-ci-api dv-ci-pg dv-ci-redis || true
+          docker network rm dv-ci-net || true

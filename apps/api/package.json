@@ -1,0 +1,42 @@
+{
+  "name": "@duoverse/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DuoVerse NestJS backend foundation (M9 infrastructure only).",
+  "scripts": {
+    "dev": "nest start --watch",
+    "build": "nest build",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/src/config/env.schema.spec.js dist-test/src/health/health.controller.spec.js dist-test/src/auth/auth.security.spec.js dist-test/src/social/social.security.spec.js dist-test/src/realtime/realtime.security.spec.js",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate"
+  },
+  "dependencies": {
+    "@duoverse/contracts": "workspace:*",
+    "@duoverse/game-engines": "workspace:*",
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "@nestjs/platform-socket.io": "^11.1.0",
+    "@nestjs/websockets": "^11.1.0",
+    "@node-rs/argon2": "^2.2.2",
+    "@prisma/client": "^6.19.0",
+    "@socket.io/redis-adapter": "^8.3.0",
+    "cookie-parser": "^1.4.7",
+    "helmet": "^8.1.0",
+    "ioredis": "^5.8.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "socket.io": "^4.8.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.20.8",
+    "prisma": "^6.19.0",
+    "typescript": "^5.9.3"
+  }
+}

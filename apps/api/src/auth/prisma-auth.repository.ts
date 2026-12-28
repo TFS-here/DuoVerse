@@ -1,0 +1,250 @@
+import { Injectable } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+import type { AvatarConfigDTO } from "@duoverse/contracts";
+import { PrismaService } from "../database/prisma.service";
+import type {
+  AuditEventInput,
+  AuthContext,
+  AuthRepository,
+  AuthUserRecord,
+  SessionRecord,
+} from "./auth.types";
+
+function mapUser(row: {
+  id: string;
+  uid: string;
+  email: string;
+  role: "player" | "moderator" | "admin";
+  nickname: string | null;
+  avatarJson: Prisma.JsonValue;
+  level: number;
+  xp: number;
+  birthDate: Date;
+  emailVerifiedAt: Date | null;
+  onboardingCompletedAt: Date | null;
+  suspendedAt: Date | null;
+  suspendedUntil: Date | null;
+  suspensionReason: string | null;
+  restrictedScope: string | null;
+  restrictedUntil: Date | null;
+  restrictionReason: string | null;
+  mfaEnabled: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}): AuthUserRecord {
+  return {
+    ...row,
+    avatarJson: row.avatarJson as AvatarConfigDTO | null,
+    restrictedScope: row.restrictedScope === "chat_and_voice" ? "chat_and_voice" : null,
+  };
+}
+
+function mapSession(row: {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  reauthValidUntil: Date | null;
+  mfaVerifiedAt: Date | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  createdAt: Date;
+  lastSeenAt: Date;
+}): SessionRecord {
+  return { ...row };
+}
+
+@Injectable()
+export class PrismaAuthRepository implements AuthRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findUserByEmail(email: string) {
+    const row = await this.prisma.user.findUnique({
+      where: { email },
+      include: { credential: true },
+    });
+    if (!row) return null;
+    return { ...mapUser(row), passwordHash: row.credential?.passwordHash ?? null };
+  }
+
+  async findUserById(userId: string) {
+    const row = await this.prisma.user.findUnique({ where: { id: userId } });
+    return row ? mapUser(row) : null;
+  }
+
+  async findPasswordHashByUserId(userId: string) {
+    const cred = await this.prisma.credential.findUnique({ where: { userId } });
+    return cred?.passwordHash ?? null;
+  }
+
+  async createUserWithCredentialAndToken(input: {
+    uid: string;
+    email: string;
+    birthDate: Date;
+    avatarJson: AvatarConfigDTO;
+    passwordHash: string;
+    verificationTokenHash: string;
+    verificationExpiresAt: Date;
+  }): Promise<AuthUserRecord> {
+    const created = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          uid: input.uid,
+          email: input.email,
+          birthDate: input.birthDate,
+          avatarJson: input.avatarJson as unknown as Prisma.InputJsonValue,
+          credential: { create: { passwordHash: input.passwordHash } },
+          emailVerificationTokens: {
+            create: {
+              tokenHash: input.verificationTokenHash,
+              expiresAt: input.verificationExpiresAt,
+            },
+          },
+        },
+      });
+      return user;
+    });
+    return mapUser(created);
+  }
+
+  async createSession(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    ipAddress: string | null;
+    userAgent: string | null;
+    mfaVerifiedAt?: Date | null;
+  }): Promise<SessionRecord> {
+    const row = await this.prisma.session.create({
+      data: {
+        userId: input.userId,
+        tokenHash: input.tokenHash,
+        expiresAt: input.expiresAt,
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent,
+        mfaVerifiedAt: input.mfaVerifiedAt ?? null,
+      },
+    });
+    return mapSession(row);
+  }
+
+  async findActiveSessionByTokenHash(tokenHash: string, now: Date): Promise<AuthContext | null> {
+    const row = await this.prisma.session.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+    if (!row || row.revokedAt !== null || row.expiresAt.getTime() <= now.getTime()) {
+      return null;
+    }
+    return {
+      session: mapSession(row),
+      user: mapUser(row.user),
+    };
+  }
+
+  async revokeSessionById(sessionId: string, now: Date): Promise<void> {
+    await this.prisma.session.updateMany({
+      where: { id: sessionId, revokedAt: null },
+      data: { revokedAt: now },
+    });
+  }
+
+  async revokeAllUserSessions(userId: string, now: Date): Promise<number> {
+    const res = await this.prisma.session.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: now },
+    });
+    return res.count;
+  }
+
+  async setSessionReauthUntil(sessionId: string, until: Date): Promise<void> {
+    await this.prisma.session.update({
+      where: { id: sessionId },
+      data: { reauthValidUntil: until },
+    });
+  }
+
+  async createEmailVerificationToken(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+  }): Promise<void> {
+    await this.prisma.emailVerificationToken.create({ data: input });
+  }
+
+  async consumeEmailVerificationToken(tokenHash: string, now: Date): Promise<string | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const token = await tx.emailVerificationToken.findUnique({ where: { tokenHash } });
+      if (!token || token.consumedAt !== null || token.expiresAt.getTime() <= now.getTime()) {
+        return null;
+      }
+      // Atomic single-use claim prevents concurrent token replay.
+      const claimed = await tx.emailVerificationToken.updateMany({
+        where: { id: token.id, consumedAt: null },
+        data: { consumedAt: now },
+      });
+      if (claimed.count !== 1) return null;
+
+      await tx.user.update({
+        where: { id: token.userId },
+        data: { emailVerifiedAt: now },
+      });
+      return token.userId;
+    });
+  }
+
+  async createPasswordResetToken(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+  }): Promise<void> {
+    await this.prisma.passwordResetToken.create({ data: input });
+  }
+
+  async consumePasswordResetTokenAndUpdatePassword(input: {
+    tokenHash: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<string | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const token = await tx.passwordResetToken.findUnique({ where: { tokenHash: input.tokenHash } });
+      if (!token || token.consumedAt !== null || token.expiresAt.getTime() <= input.now.getTime()) {
+        return null;
+      }
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: { id: token.id, consumedAt: null },
+        data: { consumedAt: input.now },
+      });
+      if (claimed.count !== 1) return null;
+
+      await tx.credential.update({
+        where: { userId: token.userId },
+        data: {
+          passwordHash: input.newPasswordHash,
+          passwordUpdatedAt: input.now,
+        },
+      });
+      // Revoke ALL active sessions for this account on password reset completion.
+      await tx.session.updateMany({
+        where: { userId: token.userId, revokedAt: null },
+        data: { revokedAt: input.now },
+      });
+      return token.userId;
+    });
+  }
+
+  async recordAuditEvent(event: AuditEventInput): Promise<void> {
+    await this.prisma.authenticationAuditEvent.create({
+      data: {
+        userId: event.userId,
+        eventType: event.eventType,
+        outcome: event.outcome,
+        requestId: event.requestId,
+        ipAddress: event.ipAddress,
+        userAgent: event.userAgent,
+        metadata: event.metadata as Prisma.InputJsonValue | undefined,
+      },
+    });
+  }
+}

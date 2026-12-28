@@ -1,0 +1,239 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 24px;
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+    background: none;
+    border: 0;
+  }
+
+  button:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  :focus-visible {
+    outline: var(--focus-outline);
+    outline-offset: 2px;
+  }
+
+  /* Ensure inputs stay at >=16px so iOS Safari never auto-zooms */
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+/* Skip link */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+}
+
+.skip-link:focus {
+  left: 8px;
+  top: 8px;
+  z-index: var(--z-skip);
+  background: var(--bg-overlay);
+  color: var(--text-primary);
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+}
+
+/* Brand gradient & glow utilities — strictly restricted per Stage 3 rules */
+.bg-brand-gradient {
+  background: var(--gradient-brand);
+}
+
+.shadow-brand-glow {
+  box-shadow: var(--shadow-glow);
+}
+
+.shadow-overlay-panel {
+  box-shadow: var(--shadow-overlay);
+}
+
+/* Button touch-target rule: 44px by default; 32px only on fine pointer (mouse/trackpad) */
+.dv-btn-sm {
+  min-height: var(--control-md);
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-md);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dv-btn-sm {
+    min-height: var(--control-sm);
+    padding-inline: var(--space-3);
+    border-radius: var(--radius-sm);
+  }
+}
+
+/* Speaking live ring */
+.speaking-ring {
+  box-shadow: 0 0 0 2px var(--live);
+  border-radius: 999px;
+}
+
+/* Mono numeric stability */
+.dv-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Skeleton shimmer-free subtle pulse (calm, respects reduced motion) */
+.dv-skeleton {
+  background: var(--bg-surface);
+  border-radius: var(--radius-lg);
+}
+
+/* App shell structural rules with container queries matching Home prototype */
+.dv-shell-has-friends {
+  --friends: 0px;
+}
+
+@media (min-width: 1440px) {
+  .dv-shell-has-friends {
+    --friends: 300px;
+  }
+}
+
+/* Active desktop rail left indicator bar */
+.dv-nav-active::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: 10px;
+  bottom: 10px;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: var(--primary);
+}
+
+/* Home container queries matching DuoVerse Home dashboard.html */
+.dv-home-wrap {
+  max-width: 1200px;
+  margin-inline: auto;
+  container-type: inline-size;
+}
+
+.dv-home-layout {
+  display: grid;
+  gap: var(--space-6);
+  grid-template-areas:
+    "hero"
+    "quests"
+    "recent"
+    "featured";
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 780px) {
+  .dv-home-layout {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-areas:
+      "hero quests"
+      "recent quests"
+      "featured quests";
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+  }
+}
+
+.dv-hero-container {
+  container-type: inline-size;
+}
+
+.dv-hero-orbit {
+  position: absolute;
+  right: -28px;
+  top: -6px;
+  width: 270px;
+  height: 220px;
+  display: none;
+  pointer-events: none;
+}
+
+@container (min-width: 520px) and (max-width: 579px) {
+  .dv-hero-orbit {
+    display: block;
+    right: -70px;
+    top: -20px;
+    transform: scale(0.72);
+  }
+}
+
+@container (min-width: 580px) {
+  .dv-hero-orbit {
+    display: block;
+  }
+}
+
+.dv-crew-grid {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 520px) {
+  .dv-crew-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dv-crew-span {
+    grid-column: 1 / -1;
+  }
+}
+
+.dv-featured-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 520px) {
+  .dv-featured-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* Reduced motion: both OS preference (when setting=system) and explicit setting=on */
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-reduce-motion="off"]) *,
+  html:not([data-reduce-motion="off"]) *::before,
+  html:not([data-reduce-motion="off"]) *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html[data-reduce-motion="on"] *,
+html[data-reduce-motion="on"] *::before,
+html[data-reduce-motion="on"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}

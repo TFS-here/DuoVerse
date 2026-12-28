@@ -1,0 +1,34 @@
+# dependencies
+node_modules
+.pnp
+.pnp.*
+
+# next.js & build outputs
+.next/
+dist/
+dist-test/
+out/
+build/
+
+# testing & misc
+coverage/
+*.log
+*.tsbuildinfo
+*.dump
+next-env.d.ts
+
+# local env files & secrets (keep sanitized examples only)
+.env
+.env.*
+!.env.example
+!apps/api/.env.example
+*.pem
+*.key
+*.p12
+*.crt
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

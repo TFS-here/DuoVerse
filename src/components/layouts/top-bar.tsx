@@ -1,0 +1,226 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
+import { Bell, Mic, MicOff, Search } from "lucide-react";
+import { Avatar } from "@/components/shared/avatar";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useGlobalShortcuts } from "@/lib/hooks/use-global-shortcuts";
+import { ROUTES } from "@/lib/constants/routes";
+import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
+import { useOverlayStore } from "@/stores/use-overlay-store";
+import { useRoomSessionStore } from "@/stores/use-room-session-store";
+import { useSocialStore } from "@/stores/use-social-store";
+import { useToastStore } from "@/stores/use-toast-store";
+import { useUiPrefsStore } from "@/stores/use-ui-prefs-store";
+import { useVoiceStore } from "@/stores/use-voice-store";
+import type { CurrentPlayer, NotificationItem } from "@/types";
+
+interface TopBarProps {
+  title: string;
+  me: CurrentPlayer;
+  notifications: NotificationItem[];
+  showMobileMic: boolean;
+}
+
+export function TopBar({ title, me, notifications, showMobileMic }: TopBarProps) {
+  const router = useRouter();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [searchValue, setSearchValue] = useState("");
+
+  const popover = useOverlayStore((s) => s.popover);
+  const setPopover = useOverlayStore((s) => s.setPopover);
+  const closePopover = useOverlayStore((s) => s.closePopover);
+  const pushToast = useToastStore((s) => s.push);
+  const shortcutsEnabled = useUiPrefsStore((s) => s.singleKeyShortcuts);
+
+  const acceptFriendReq = useSocialStore((s) => s.acceptFriendReq);
+  const declineFriendReq = useSocialStore((s) => s.declineFriendReq);
+  const markNotificationRead = useSocialStore((s) => s.markNotificationRead);
+  const setActiveRoom = useInviteBannerStore((s) => s.setActiveRoom);
+  const initRoom = useRoomSessionStore((s) => s.initRoom);
+
+  const inParty = useVoiceStore((s) => s.inParty);
+  const muted = useVoiceStore((s) => s.muted);
+  const toggleMute = useVoiceStore((s) => s.toggleMute);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  useGlobalShortcuts({
+    enabled: shortcutsEnabled,
+    onFocusSearch: () => searchInputRef.current?.focus(),
+    onToggleMute: inParty ? toggleMute : undefined,
+    onEscape: () => {
+      if (popover) closePopover();
+    },
+  });
+
+  return (
+    <header className="fixed inset-x-0 left-[var(--rail)] top-[var(--banner-offset)] z-[var(--z-sticky)] flex h-[var(--topbar)] items-center gap-3 border-b border-border-subtle bg-bg-base px-4 sm:px-6">
+      <h1 className="truncate text-[22px] font-bold leading-7 text-text-primary">{title}</h1>
+
+      <label className="ml-auto hidden h-11 w-[min(320px,34vw)] items-center gap-2 rounded-[var(--radius-md)] border border-border-strong bg-bg-raised px-3 text-text-muted focus-within:outline-[length:2px] focus-within:outline-[var(--info)] focus-within:outline-offset-2 sm:flex">
+        <Search className="h-5 w-5 shrink-0" aria-hidden="true" />
+        <input
+          ref={searchInputRef}
+          id="player-search"
+          type="search"
+          value={searchValue}
+          onChange={(e) => setSearchValue(e.target.value)}
+          placeholder="Search players"
+          aria-label="Search players"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && searchValue.trim()) {
+              router.push(ROUTES.friendsFind);
+            } else if (e.key === "Escape") {
+              e.currentTarget.blur();
+            }
+          }}
+          className="min-w-0 flex-1 bg-transparent text-base text-text-primary placeholder:text-text-muted focus:outline-none"
+        />
+        <kbd className="dv-mono rounded-[4px] border border-border-subtle px-1.5 text-xs font-semibold leading-4">
+          /
+        </kbd>
+      </label>
+
+      <div className="ml-auto flex items-center gap-2 sm:ml-0">
+        {showMobileMic && inParty && (
+          <IconButton
+            label={muted ? "Unmute microphone" : "Mute microphone"}
+            variant={muted ? "on" : "filled"}
+            aria-pressed={muted}
+            onClick={toggleMute}
+            className="sm:hidden"
+          >
+            {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+          </IconButton>
+        )}
+
+        <Popover
+          open={popover === "bell"}
+          onOpenChange={(open) => setPopover(open ? "bell" : null)}
+        >
+          <PopoverTrigger asChild>
+            <IconButton
+              label="Notifications"
+              aria-expanded={popover === "bell"}
+              badge={unreadCount}
+            >
+              <Bell className="h-6 w-6" aria-hidden="true" />
+            </IconButton>
+          </PopoverTrigger>
+          <PopoverContent aria-label="Notifications" align="end" sideOffset={8}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[17px] font-semibold leading-6 text-text-primary sm:text-[18px]">
+                Notifications
+              </h2>
+              <Link
+                href={ROUTES.notifications}
+                onClick={closePopover}
+                className="text-xs font-semibold text-primary hover:underline"
+              >
+                See all
+              </Link>
+            </div>
+
+            {notifications.length === 0 ? (
+              <p className="mt-3 text-sm leading-5 text-text-secondary">
+                Nothing yet. Invites and requests show up here.
+              </p>
+            ) : (
+              <div className="mt-1 divide-y divide-border-subtle">
+                {notifications.slice(0, 10).map((item) => (
+                  <div key={item.id} className="py-3 first:pt-2 last:pb-0">
+                    <div className="flex items-center gap-3">
+                      {item.actor && (
+                        <Avatar avatar={item.actor.avatar} label={item.actor.nickname} size={40} />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <b className="block truncate text-sm font-bold leading-5 text-text-primary">
+                          {item.title}
+                        </b>
+                        <span className="dv-mono block truncate text-xs font-medium leading-4 text-text-muted">
+                          {item.subtitle}
+                        </span>
+                      </div>
+                    </div>
+
+                    {item.type === "friend_request" && item.actor && (
+                      <div className="ml-[52px] mt-2 flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            const res = acceptFriendReq(item.actor!.uid);
+                            if (res.ok) {
+                              pushToast(
+                                `Accepted ${item.actor!.nickname}’s request (mock preview)`,
+                                "success",
+                              );
+                            } else {
+                              pushToast(res.reason, "error");
+                            }
+                            closePopover();
+                          }}
+                        >
+                          Accept
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            const res = declineFriendReq(item.actor!.uid);
+                            if (res.ok) {
+                              pushToast("Friend request declined (mock preview)", "info");
+                            }
+                            closePopover();
+                          }}
+                        >
+                          Decline
+                        </Button>
+                      </div>
+                    )}
+
+                    {item.type === "room_invite" && (
+                      <div className="ml-[52px] mt-2 flex items-center gap-2">
+                        {item.roomClosed ? (
+                          <span className="rounded-full border border-border-subtle bg-bg-raised px-2.5 py-0.5 text-xs font-medium text-text-muted">
+                            Room closed
+                          </span>
+                        ) : (
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              const code = item.roomCode ?? "K7QM4X";
+                              setActiveRoom({ code, gameId: "tic-tac-toe" });
+                              initRoom(code, "tic-tac-toe");
+                              markNotificationRead(item.id);
+                              closePopover();
+                              router.push(ROUTES.room(code));
+                            }}
+                          >
+                            Join room
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </PopoverContent>
+        </Popover>
+
+        <Link
+          href={ROUTES.me}
+          aria-label="My profile"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-full"
+        >
+          <Avatar avatar={me.avatar} label={`${me.nickname} avatar`} size={40} />
+        </Link>
+      </div>
+    </header>
+  );
+}

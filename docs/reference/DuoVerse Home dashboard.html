@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>DuoVerse Home dashboard</title>
+<meta name="claude:search" content="Interactive prototype of the DuoVerse Home dashboard, a dark social gaming web app. Try inviting friends, creating or joining a game room, using party voice controls and switching preview states. Sample data only.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@600&family=Unbounded:wght@600;700&display=swap">
+<style>
+/* DuoVerse tokens, copied from Stage 3 of the specification */
+:root{
+  color-scheme:dark;
+  --bg-base:#0F0C20;--bg-surface:#181433;--bg-raised:#221D45;--bg-overlay:#2C2657;
+  --border-subtle:#352E66;--border-strong:#7A72B8;--scrim:rgb(8 6 18 / .72);
+  --text-primary:#F5F3FF;--text-secondary:#C4BFE6;--text-muted:#A29CCB;--text-on-accent:#150F2E;
+  --primary:#A78BFA;--primary-hover:#BBA4FF;--primary-pressed:#9575F0;
+  --duo:#F7A8D2;--live:#FF4FD8;--info:#5EDDF0;--success:#4ADE9A;--warning:#FFC857;--danger:#FF7A66;
+  --player-1:#5EDDF0;--player-2:#FFC857;
+  --gradient-brand:linear-gradient(135deg,#A78BFA,#F7A8D2);
+  --shadow-overlay:0 16px 48px rgb(0 0 0 / .5);
+  --shadow-glow:0 0 0 1px rgb(167 139 250 / .5),0 8px 32px rgb(167 139 250 / .25);
+  --focus-outline:2px solid #5EDDF0;
+  --font-display:"Unbounded","Figtree",system-ui,sans-serif;
+  --font-body:"Figtree",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,monospace;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:20px;--space-6:24px;--space-8:32px;
+  --radius-sm:8px;--radius-md:12px;--radius-lg:16px;--radius-xl:24px;--radius-full:999px;
+  --control-sm:32px;--control-md:44px;--control-lg:52px;
+  --dur-press:100ms;--dur-fast:160ms;--dur-base:220ms;--dur-slow:320ms;
+  --ease-standard:cubic-bezier(.2,0,0,1);
+  --rail:0px;--friends:0px;--topbar:56px;--activity:56px;--tabs:64px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--bg-base);color:var(--text-primary);font:400 16px/24px var(--font-body)}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0}
+button:disabled{cursor:default;opacity:.4}
+:focus-visible{outline:var(--focus-outline);outline-offset:2px}
+h1{font:700 28px/36px var(--font-body)}
+h2{font:700 22px/28px var(--font-body)}
+h3{font:600 18px/24px var(--font-body)}
+.sm{font-size:14px;line-height:20px;color:var(--text-secondary)}
+.cap{font:500 12px/16px var(--font-body);color:var(--text-muted)}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+svg{display:block;flex:none}
+.skip{position:absolute;left:-999px}
+.skip:focus{left:8px;top:8px;z-index:90;background:var(--bg-overlay);padding:8px 16px;border-radius:8px}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--control-md);padding:0 var(--space-4);border-radius:var(--radius-md);font:600 14px/20px var(--font-body);white-space:nowrap;transition:background var(--dur-fast),transform var(--dur-press)}
+.btn:active:not(:disabled),.tile:active,.icon:active{transform:scale(.98)}
+.primary{background:var(--primary);color:var(--text-on-accent)}
+.primary:hover:not(:disabled){background:var(--primary-hover)}
+.secondary{border:1px solid var(--border-strong)}
+.secondary:hover:not(:disabled){background:var(--bg-raised)}
+.ghost{color:var(--primary)}
+.ghost:hover{background:var(--bg-raised)}
+.lg{min-height:var(--control-lg);padding:0 var(--space-6);font-size:16px}
+@media (hover:hover) and (pointer:fine){.small{min-height:var(--control-sm);padding:0 var(--space-3);border-radius:var(--radius-sm)}}
+.icon{width:44px;height:44px;flex:none;display:inline-grid;place-items:center;border-radius:var(--radius-md);color:var(--text-secondary);position:relative}
+.icon:hover{background:var(--bg-raised);color:var(--text-primary)}
+.icon.filled{background:var(--bg-raised)}
+.icon.on{background:var(--warning);color:var(--text-on-accent)}
+.icon.leave{color:var(--danger)}
+.badge{position:absolute;top:4px;right:2px;min-width:18px;height:18px;border-radius:9px;background:var(--primary);color:var(--text-on-accent);font:700 12px/18px var(--font-body);text-align:center;padding:0 4px}
+
+/* Shell */
+.top{position:fixed;inset:0 0 auto var(--rail);height:var(--topbar);display:flex;align-items:center;gap:var(--space-3);padding:0 var(--space-4);background:var(--bg-base);border-bottom:1px solid var(--border-subtle);z-index:10}
+.top h1{font-size:22px;line-height:28px}
+.search{margin-left:auto;display:none;align-items:center;gap:8px;width:min(320px,34vw);height:44px;padding:0 12px;border-radius:var(--radius-md);background:var(--bg-raised);border:1px solid var(--border-strong);color:var(--text-muted)}
+.search input{flex:1;min-width:0;background:none;border:0;outline:0}
+.search:focus-within{outline:var(--focus-outline);outline-offset:2px}
+kbd{font:600 12px/16px var(--font-mono);border:1px solid var(--border-subtle);border-radius:4px;padding:0 6px}
+.top .end{margin-left:auto;display:flex;align-items:center;gap:8px}
+.rail{display:none;position:fixed;inset:0 auto 0 0;width:var(--rail);background:var(--bg-surface);flex-direction:column;gap:4px;padding:12px;z-index:11}
+.brand{display:flex;align-items:center;gap:10px;height:48px;padding:0 8px;margin-bottom:12px;font:700 17px/24px var(--font-display)}
+.brand span,.nav span{display:none}
+.nav{display:flex;align-items:center;gap:12px;height:48px;padding:0 12px;border-radius:var(--radius-md);color:var(--text-secondary);font-weight:600;position:relative;width:100%}
+.nav:hover{background:var(--bg-raised)}
+.nav[aria-current]{background:var(--bg-raised);color:var(--text-primary)}
+.nav[aria-current]::before{content:"";position:absolute;left:-12px;top:10px;bottom:10px;width:4px;border-radius:0 4px 4px 0;background:var(--primary)}
+.nav[aria-current] svg{color:var(--primary);fill:currentColor;fill-opacity:.35}
+.nav .badge{top:6px;right:6px}
+.tabs{position:fixed;inset:auto 0 0 0;height:var(--tabs);display:grid;grid-template-columns:repeat(5,1fr);background:var(--bg-surface);border-top:1px solid var(--border-subtle);z-index:20;padding-bottom:env(safe-area-inset-bottom)}
+.tabs button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--text-muted);font:500 12px/16px var(--font-body);position:relative}
+.tabs button[aria-current]{color:var(--primary)}
+.tabs .badge{right:calc(50% - 22px)}
+.activity{position:fixed;left:0;right:0;bottom:var(--tabs);height:var(--activity);display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;background:var(--bg-overlay);z-index:20}
+.activity .group{display:flex;align-items:center;gap:8px;min-width:0}
+.activity .room{display:flex;align-items:center;gap:8px}
+.faces{display:flex}.faces>*+*{margin-left:-8px}
+.speaking{box-shadow:0 0 0 2px var(--live);border-radius:50%}
+.party-text{min-width:0;text-align:left}
+.party-text b{display:block;font-size:14px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+main{padding:calc(var(--topbar) + 16px) calc(var(--friends) + 16px) calc(var(--tabs) + var(--activity) + 24px) calc(var(--rail) + 16px)}
+.wrap{max-width:1200px;margin:0 auto;container-type:inline-size}
+.layout{display:grid;gap:var(--space-6);grid-template-areas:"hero" "quests" "recent" "featured";grid-template-columns:minmax(0,1fr)}
+.a-hero{grid-area:hero}.a-quests{grid-area:quests}.a-recent{grid-area:recent}.a-featured{grid-area:featured}
+@container (min-width:780px){.layout{grid-template-columns:minmax(0,2fr) minmax(0,1fr);grid-template-areas:"hero quests" "recent quests" "featured quests";grid-template-rows:auto auto 1fr;align-items:start}}
+
+/* Player strip */
+.strip{display:flex;align-items:center;gap:var(--space-4);margin-bottom:var(--space-6);flex-wrap:wrap}
+.strip .who{flex:1;min-width:200px}
+.xpline{display:flex;align-items:center;gap:12px;margin-top:4px}
+.level{font:600 14px/20px var(--font-display);white-space:nowrap}
+.bar{height:8px;flex:1;max-width:360px;border-radius:8px;background:var(--bg-raised);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:8px;background:var(--primary)}
+.bar.xp i{background:var(--gradient-brand)}
+
+/* Hero */
+.hero{position:relative;overflow:hidden;border-radius:var(--radius-xl);background:var(--gradient-brand);color:var(--text-on-accent);container-type:inline-size}
+.hero-head{position:relative;padding:var(--space-6) var(--space-5) var(--space-5)}
+.hero h2{font:700 30px/38px var(--font-display);max-width:13ch;letter-spacing:-.01em}
+.hero-head p{margin-top:8px;max-width:34ch;font-weight:500}
+.hero-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:var(--space-5)}
+.hero .primary{background:var(--text-on-accent);color:var(--text-primary)}
+.hero .primary:hover{background:var(--bg-overlay)}
+.hero .secondary{border-color:var(--text-on-accent)}
+.hero .secondary:hover{background:rgb(21 15 46 / .12)}
+.hero :focus-visible{outline-color:var(--text-on-accent)}
+.orbit{position:absolute;right:-28px;top:-6px;width:270px;height:220px;display:none}
+@container (min-width:560px){.orbit{display:block}}
+.crew{position:relative;margin:0 8px 8px;padding:8px;border-radius:var(--radius-lg);background:var(--bg-surface);color:var(--text-primary);display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.crew :focus-visible{outline-color:var(--info)}
+@container (min-width:520px){.crew{grid-template-columns:repeat(2,minmax(0,1fr))}.row.duo{grid-column:1/-1}}
+.row{display:flex;align-items:center;gap:12px;padding:8px;border-radius:var(--radius-md);background:var(--bg-raised);min-width:0}
+.row .t{flex:1;min-width:0}
+.row b{display:block;font-size:14px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .cap{display:block}
+.row.duo{border:1px solid var(--duo);padding:12px}
+.row.duo b{font-size:16px}
+.tag{display:inline-block;margin-left:8px;padding:0 8px;border-radius:var(--radius-full);background:var(--duo);color:var(--text-on-accent);font:700 12px/18px var(--font-body);vertical-align:1px}
+.row .primary,.row .secondary{color:inherit}
+.row .invite{background:var(--bg-overlay);border:1px solid var(--border-strong);color:var(--text-primary)}
+.row.duo .invite{background:var(--duo);border-color:var(--duo);color:var(--text-on-accent)}
+
+/* Cards */
+.card{background:var(--bg-surface);border-radius:var(--radius-lg);padding:var(--space-4)}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:var(--space-3)}
+.quest{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--border-subtle)}
+.qi{width:40px;height:40px;border-radius:var(--radius-md);display:grid;place-items:center;background:var(--bg-raised);color:var(--primary)}
+.quest.done .qi{background:var(--success);color:var(--text-on-accent)}
+.quest b{display:block;font-size:14px;line-height:20px}
+.quest .meta{display:flex;justify-content:space-between;margin:6px 0 0;gap:8px}
+.quest .bar{margin-top:8px;max-width:none}
+.games{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.tile{display:block;width:100%;text-align:left;background:var(--bg-surface);border-radius:var(--radius-lg);overflow:hidden;transition:background var(--dur-fast)}
+.tile:hover{background:var(--bg-raised)}
+.tile .art{aspect-ratio:4/3;width:100%}
+.tile div{padding:12px 16px 16px}
+.tile b{display:block;font:600 16px/22px var(--font-body)}
+.featured{display:grid;background:var(--bg-surface);border-radius:var(--radius-xl);overflow:hidden;box-shadow:var(--shadow-glow);grid-template-columns:minmax(0,1fr)}
+.featured .art{aspect-ratio:4/3;width:100%;height:100%}
+.featured .body{padding:var(--space-5);align-self:center}
+.featured h3{font:600 24px/32px var(--font-display);margin:4px 0 8px}
+.featured .btn{margin-top:var(--space-4)}
+@container (min-width:520px){.featured{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+
+/* Friends column */
+.friends{display:none;position:fixed;inset:var(--topbar) 0 var(--activity) auto;width:var(--friends);border-left:1px solid var(--border-subtle);padding:var(--space-5) var(--space-4);overflow:auto}
+.friends h2{font-size:18px}
+.friends .cap.head{display:block;margin:16px 0 4px;font-size:14px}
+.friends .row{background:none;padding:8px 0}
+
+/* Overlays */
+.pop{position:fixed;background:var(--bg-overlay);border-radius:var(--radius-lg);box-shadow:var(--shadow-overlay);padding:var(--space-4);width:min(340px,calc(100vw - 24px));z-index:40;border:1px solid var(--border-subtle)}
+.pop.bell{top:calc(var(--topbar) + 4px);right:12px}
+.pop.party{right:12px;bottom:calc(var(--tabs) + var(--activity) + 8px)}
+.scrim{position:fixed;inset:0;background:var(--scrim);z-index:50;display:grid;align-items:end}
+.dialog{background:var(--bg-overlay);border-radius:var(--radius-xl) var(--radius-xl) 0 0;padding:var(--space-6);width:100%;box-shadow:var(--shadow-overlay);animation:in var(--dur-base) var(--ease-standard)}
+@keyframes in{from{opacity:0;transform:scale(.96)}}
+.dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:var(--space-5)}
+.code{width:100%;margin-top:16px;height:64px;text-align:center;font:600 32px/40px var(--font-mono);letter-spacing:.3em;text-transform:uppercase;background:var(--bg-raised);border:1px solid var(--border-strong);border-radius:var(--radius-md)}
+.err{display:flex;gap:6px;margin-top:8px;color:var(--danger);font-size:14px;line-height:20px}
+.pick{display:grid;gap:8px;margin-top:16px}
+.pick button{display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:0 16px;border-radius:var(--radius-md);border:1px solid var(--border-strong);text-align:left}
+.pick button[aria-pressed=true]{border-color:var(--primary);background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--primary)}
+.toasts{position:fixed;top:calc(var(--topbar) + 8px);left:12px;right:12px;display:grid;gap:8px;z-index:60;pointer-events:none}
+.toast{display:flex;gap:10px;align-items:center;background:var(--bg-overlay);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:12px 16px;box-shadow:var(--shadow-overlay);font-size:14px}
+.banner{position:fixed;top:calc(var(--topbar) + 8px);right:12px;z-index:45}
+
+/* Loading and errors */
+.skel{background:var(--bg-surface);border-radius:var(--radius-lg)}
+.fail{display:grid;justify-items:start;gap:12px}
+
+/* Prototype control, not part of the product */
+.proto{position:fixed;z-index:70;right:8px;bottom:calc(var(--tabs) + var(--activity) + 8px);background:var(--bg-base);border:1px dashed var(--border-strong);border-radius:var(--radius-md);font-size:12px}
+.proto>button{padding:8px 12px;font-weight:600}
+.proto div{display:grid;padding:4px}
+.proto div button{text-align:left;padding:8px 12px;border-radius:6px}
+.proto div button[aria-pressed=true]{background:var(--bg-raised);color:var(--primary)}
+
+@media (min-width:640px){
+  :root{--rail:72px;--topbar:64px;--activity:64px;--tabs:0px}
+  .rail{display:flex}.tabs{display:none}
+  main{padding-left:calc(var(--rail) + 24px);padding-right:calc(var(--friends) + 24px);padding-top:calc(var(--topbar) + 24px)}
+  .search{display:flex}.top .end{margin-left:0}
+  .top{padding:0 24px}
+  .games{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .scrim{align-items:center;justify-items:center}
+  .dialog{width:480px;border-radius:var(--radius-xl)}
+  .toasts{left:auto;top:auto;right:16px;bottom:calc(var(--activity) + 64px);width:340px}
+  .card{padding:var(--space-5)}
+}
+@media (min-width:1024px){main{padding-left:calc(var(--rail) + 32px);padding-right:calc(var(--friends) + 32px)}}
+@media (min-width:1280px){
+  :root{--rail:240px}
+  .brand span,.nav span{display:inline}
+  .nav .badge{right:12px;top:15px}
+}
+@media (min-width:1440px){:root{--friends:300px}.friends{display:block}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* fit fixes */
+.sec-head{flex-wrap:wrap}
+.tile.browse{display:grid;place-items:center;align-content:center;gap:8px;min-height:160px;border:1px dashed var(--border-strong);background:none}
+@media (max-width:639px){.tile.browse{grid-column:1/-1;min-height:64px;display:flex;justify-content:center}.proto{font-size:11px;opacity:.9}}
+@container (min-width:520px) and (max-width:579px){.orbit{display:block;right:-70px;top:-20px;transform:scale(.72)}}
+</style></head><body><div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script>
+const { useState, useEffect, useRef } = React;
+const P = {
+  home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  play: "M6 11h4M8 9v4M15 12h.01M18 10h.01M17.3 5H6.7a4 4 0 0 0-4 3.6L2 15a3 3 0 0 0 5.2 2l1.4-1.6h6.8L16.8 17A3 3 0 0 0 22 15l-.7-6.4a4 4 0 0 0-4-3.6z",
+  friends: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 3.1a4 4 0 0 1 0 7.8M22 21v-2a4 4 0 0 0-3-3.9",
+  chat: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+  ranks: "M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 21h8M9 21l1-3h4l1 3",
+  settings: "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M16 4v4M8 10v4M18 16v4",
+  me: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M10.3 21a2 2 0 0 0 3.4 0",
+  search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3",
+  mic: "M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v1a7 7 0 0 1-14 0v-1M12 18v4",
+  micoff: "M2 2l20 20M9 9v2a3 3 0 0 0 5 2.2M15 9.3V5a3 3 0 0 0-5.9-.7M19 10v1a7 7 0 0 1-.6 2.8M5 10v1a7 7 0 0 0 11 5.7M12 18v4",
+  head: "M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z",
+  leave: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
+  check: "M20 6 9 17l-5-5",
+  x: "M18 6 6 18M6 6l12 12",
+  plus: "M12 5v14M5 12h14",
+  hash: "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18",
+  flame: "M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-4 2-6 2 1 2 3 2 3s3-3 2-9z",
+  alert: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1"
+};
+const Icon = ({ n, s = 20 }) => /* @__PURE__ */ React.createElement("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("path", { d: P[n] }));
+const Logo = () => /* @__PURE__ */ React.createElement("svg", { width: "32", height: "32", viewBox: "0 0 32 32", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "16", r: "9", fill: "none", stroke: "#A78BFA", strokeWidth: "4" }), /* @__PURE__ */ React.createElement("circle", { cx: "20", cy: "16", r: "9", fill: "none", stroke: "#F7A8D2", strokeWidth: "4" }), /* @__PURE__ */ React.createElement("path", { d: "M16 8.6a9 9 0 0 1 4.6 4.4", stroke: "#A78BFA", strokeWidth: "4", fill: "none" }));
+const LOOKS = {
+  tasnim: { bg: "#3D3178", skin: "#C98E66", hair: "#1D1530", fit: "#A78BFA", style: "short", acc: "phones" },
+  nusrat: { bg: "#5A2F5C", skin: "#E0AC85", hair: "#2A1620", fit: "#F7A8D2", style: "long", acc: "glasses" },
+  rafi: { bg: "#1F4A63", skin: "#B57C55", hair: "#171226", fit: "#5EDDF0", style: "spike", acc: "" },
+  mahin: { bg: "#4D3A1F", skin: "#D29A72", hair: "#3A2414", fit: "#FFC857", style: "short", acc: "glasses" },
+  sadia: { bg: "#1F4D3D", skin: "#EBBD98", hair: "#241733", fit: "#4ADE9A", style: "bun", acc: "" },
+  arif: { bg: "#2F2A52", skin: "#A87250", hair: "#100C1C", fit: "#C4BFE6", style: "spike", acc: "phones" }
+};
+const HAIR = {
+  short: "M18 29c-1-14 7-19 15-18 9 0 15 6 13 18-3-7-7-9-9-10-4 5-12 7-19 10z",
+  long: "M14 55c2-8 1-18 3-28C19 14 25 10 32 10s14 5 15 17c1 11 0 20 4 28-5 1-9-1-10-3 3-7 4-17 2-24-6 0-13-3-16-8-2 5-5 8-7 9-1 9 0 17 2 23-2 2-5 4-8 3z",
+  spike: "M17 29c-2-9 2-13 5-14l-1-6 8 3 5-6 3 6 8-1-2 6c4 3 6 7 3 13-3-6-6-8-8-8-6 3-14 3-19 1z",
+  bun: "M32 4a7 7 0 0 1 6 10c6 2 10 8 8 17-3-7-6-10-8-11-5 4-12 6-20 6-1-9 3-15 9-16a7 7 0 0 1 5-6z"
+};
+function Avatar({ id, size = 40, status, label }) {
+  const a = LOOKS[id];
+  const badge = { match: ["play", "#FFC857"], voice: ["mic", "#4ADE9A"] }[status];
+  return /* @__PURE__ */ React.createElement("span", { style: { position: "relative", display: "inline-block", width: size, height: size, flex: "none" }, role: "img", "aria-label": label || id }, /* @__PURE__ */ React.createElement("svg", { width: size, height: size, viewBox: "0 0 64 64", style: { borderRadius: "50%", opacity: status === "offline" ? 0.6 : 1 }, "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("rect", { width: "64", height: "64", fill: a.bg }), /* @__PURE__ */ React.createElement("path", { d: "M8 66c1-15 11-21 24-21s23 6 24 21z", fill: a.fit }), /* @__PURE__ */ React.createElement("rect", { x: "27", y: "39", width: "10", height: "11", rx: "5", fill: a.skin }), /* @__PURE__ */ React.createElement("ellipse", { cx: "32", cy: "29", rx: "13", ry: "15", fill: a.skin }), /* @__PURE__ */ React.createElement("path", { d: HAIR[a.style], fill: a.hair }), /* @__PURE__ */ React.createElement("circle", { cx: "27", cy: "31", r: "1.8", fill: "#150F2E" }), /* @__PURE__ */ React.createElement("circle", { cx: "37", cy: "31", r: "1.8", fill: "#150F2E" }), /* @__PURE__ */ React.createElement("path", { d: "M28 37q4 3 8 0", fill: "none", stroke: "#150F2E", strokeWidth: "1.6", strokeLinecap: "round" }), a.acc === "glasses" && /* @__PURE__ */ React.createElement("g", { fill: "none", stroke: "#F5F3FF", strokeWidth: "1.4" }, /* @__PURE__ */ React.createElement("circle", { cx: "27", cy: "31", r: "4.6" }), /* @__PURE__ */ React.createElement("circle", { cx: "37", cy: "31", r: "4.6" }), /* @__PURE__ */ React.createElement("path", { d: "M31.6 31h.8" })), a.acc === "phones" && /* @__PURE__ */ React.createElement("g", { stroke: "#2C2657", strokeWidth: "3", fill: "none" }, /* @__PURE__ */ React.createElement("path", { d: "M17 31C16 6 48 6 47 31" }), /* @__PURE__ */ React.createElement("path", { d: "M18 27v10M46 27v10", strokeWidth: "7", strokeLinecap: "round" }))), status && /* @__PURE__ */ React.createElement("i", { style: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "50%",
+    border: "2px solid #181433",
+    width: badge ? 20 : Math.max(12, size * 0.28),
+    height: badge ? 20 : Math.max(12, size * 0.28),
+    color: "#150F2E",
+    background: badge ? badge[1] : status === "online" ? "#4ADE9A" : "#181433",
+    boxShadow: status === "offline" ? "inset 0 0 0 2px #A29CCB" : "none"
+  } }, badge && /* @__PURE__ */ React.createElement(Icon, { n: badge[0], s: 11 })));
+}
+function Art({ game }) {
+  if (game === "ttt") return /* @__PURE__ */ React.createElement("svg", { className: "art", viewBox: "0 0 320 240", preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("rect", { width: "320", height: "240", fill: "#1C2250" }), /* @__PURE__ */ React.createElement("circle", { cx: "270", cy: "30", r: "90", fill: "#26306A" }), /* @__PURE__ */ React.createElement("g", { transform: "rotate(-9 160 120)" }, /* @__PURE__ */ React.createElement("path", { d: "M130 45v150M190 45v150M75 95h170M75 148h170", stroke: "#7A72B8", strokeWidth: "6", strokeLinecap: "round" }), /* @__PURE__ */ React.createElement("g", { stroke: "#5EDDF0", strokeWidth: "11", strokeLinecap: "round" }, /* @__PURE__ */ React.createElement("path", { d: "M88 54l26 26M114 54l-26 26M147 109l26 26M173 109l-26 26M206 161l26 26M232 161l-26 26" })), /* @__PURE__ */ React.createElement("g", { stroke: "#FFC857", strokeWidth: "10", fill: "none" }, /* @__PURE__ */ React.createElement("circle", { cx: "219", cy: "68", r: "15" }), /* @__PURE__ */ React.createElement("circle", { cx: "101", cy: "174", r: "15" })), /* @__PURE__ */ React.createElement("path", { d: "M80 46L242 195", stroke: "#F5F3FF", strokeWidth: "4", strokeLinecap: "round" })));
+  if (game === "four") return /* @__PURE__ */ React.createElement("svg", { className: "art", viewBox: "0 0 320 240", preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("rect", { width: "320", height: "240", fill: "#2A1F55" }), /* @__PURE__ */ React.createElement("circle", { cx: "40", cy: "220", r: "100", fill: "#35286C" }), /* @__PURE__ */ React.createElement("circle", { cx: "228", cy: "26", r: "18", fill: "#FFC857" }), /* @__PURE__ */ React.createElement("circle", { cx: "228", cy: "26", r: "9", fill: "none", stroke: "#150F2E", strokeWidth: "3" }), /* @__PURE__ */ React.createElement("rect", { x: "60", y: "54", width: "200", height: "164", rx: "18", fill: "#4B3A9B" }), [0, 1, 2, 3].map((r) => [0, 1, 2, 3, 4].map((c) => {
+    const v = [[0, 0, 0, 0, 0], [0, 0, 0, 1, 0], [0, 2, 1, 2, 0], [2, 1, 2, 1, 2]][r][c];
+    const x = 84 + c * 38, y = 76 + r * 40;
+    return /* @__PURE__ */ React.createElement("g", { key: r + "-" + c }, /* @__PURE__ */ React.createElement("circle", { cx: x, cy: y, r: "14", fill: v === 1 ? "#5EDDF0" : v === 2 ? "#FFC857" : "#1C163F" }), v === 2 && /* @__PURE__ */ React.createElement("circle", { cx: x, cy: y, r: "7", fill: "none", stroke: "#150F2E", strokeWidth: "2.5" }));
+  })));
+  return /* @__PURE__ */ React.createElement("svg", { className: "art", viewBox: "0 0 320 240", preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("rect", { width: "320", height: "240", fill: "#123A4A" }), /* @__PURE__ */ React.createElement("circle", { cx: "280", cy: "220", r: "110", fill: "#17495A" }), /* @__PURE__ */ React.createElement("g", { transform: "rotate(-14 90 125)" }, /* @__PURE__ */ React.createElement("rect", { x: "48", y: "66", width: "84", height: "118", rx: "14", fill: "#A78BFA" }), /* @__PURE__ */ React.createElement("rect", { x: "58", y: "76", width: "64", height: "98", rx: "9", fill: "none", stroke: "#150F2E", strokeWidth: "3" }), /* @__PURE__ */ React.createElement("circle", { cx: "82", cy: "125", r: "15", fill: "none", stroke: "#150F2E", strokeWidth: "5" }), /* @__PURE__ */ React.createElement("circle", { cx: "98", cy: "125", r: "15", fill: "none", stroke: "#150F2E", strokeWidth: "5" })), [[118, 48, -2], [196, 70, 12]].map(([x, y, r]) => /* @__PURE__ */ React.createElement("g", { key: x, transform: `rotate(${r} ${x + 42} ${y + 59})` }, /* @__PURE__ */ React.createElement("rect", { x, y, width: "84", height: "118", rx: "14", fill: "#F5F3FF" }), /* @__PURE__ */ React.createElement("circle", { cx: x + 42, cy: y + 59, r: "22", fill: "#FFC857" }), /* @__PURE__ */ React.createElement("circle", { cx: x + 34, cy: y + 54, r: "3.5", fill: "#150F2E" }), /* @__PURE__ */ React.createElement("circle", { cx: x + 50, cy: y + 54, r: "3.5", fill: "#150F2E" }), /* @__PURE__ */ React.createElement("path", { d: `M${x + 31} ${y + 66}q11 11 22 0`, stroke: "#150F2E", strokeWidth: "3.5", fill: "none", strokeLinecap: "round" }))), /* @__PURE__ */ React.createElement("path", { d: "M158 22l4 11 11 4-11 4-4 11-4-11-11-4 11-4zM45 205l3 8 8 3-8 3-3 8-3-8-8-3 8-3z", fill: "#5EDDF0" }));
+}
+const Orbit = () => /* @__PURE__ */ React.createElement("svg", { className: "orbit", viewBox: "0 0 270 220", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("g", { fill: "none", stroke: "#150F2E", strokeWidth: "2" }, /* @__PURE__ */ React.createElement("ellipse", { cx: "135", cy: "110", rx: "122", ry: "46", transform: "rotate(-22 135 110)", opacity: ".45" }), /* @__PURE__ */ React.createElement("ellipse", { cx: "135", cy: "110", rx: "104", ry: "72", transform: "rotate(24 135 110)", opacity: ".22" })), /* @__PURE__ */ React.createElement("circle", { cx: "135", cy: "108", r: "46", fill: "#150F2E" }), /* @__PURE__ */ React.createElement("g", { stroke: "#5EDDF0", strokeWidth: "9", strokeLinecap: "round" }, /* @__PURE__ */ React.createElement("path", { d: "M111 96l20 20M131 96l-20 20" })), /* @__PURE__ */ React.createElement("circle", { cx: "152", cy: "118", r: "12", fill: "none", stroke: "#FFC857", strokeWidth: "8" }), /* @__PURE__ */ React.createElement("circle", { cx: "38", cy: "151", r: "17", fill: "#5EDDF0", stroke: "#150F2E", strokeWidth: "5" }), /* @__PURE__ */ React.createElement("circle", { cx: "221", cy: "58", r: "22", fill: "#FFC857", stroke: "#150F2E", strokeWidth: "5" }), /* @__PURE__ */ React.createElement("circle", { cx: "221", cy: "58", r: "9", fill: "none", stroke: "#150F2E", strokeWidth: "4" }), /* @__PURE__ */ React.createElement("path", { d: "M70 34l5 13 13 5-13 5-5 13-5-13-13-5 13-5zM215 165l3 9 9 3-9 3-3 9-3-9-9-3 9-3z", fill: "#150F2E" }));
+const ME = { name: "Tasnim", uid: "DV-7K3M-9QPX", level: 12, xp: 640, next: 900 };
+const FRIENDS = [
+  { id: "nusrat", name: "Nusrat", status: "voice", note: "In your party", duo: true },
+  { id: "rafi", name: "Rafi", status: "online", note: "Online" },
+  { id: "sadia", name: "Sadia", status: "online", note: "Online" },
+  { id: "mahin", name: "Mahin", status: "match", note: "Playing Four in a Row" },
+  { id: "arif", name: "Arif", status: "offline", note: "Offline" }
+];
+const GAMES = { ttt: { name: "Tic Tac Toe", len: "1 min" }, four: { name: "Four in a Row", len: "3 min" }, memory: { name: "Memory Match", len: "3 min" } };
+const NAV = [["home", "Home"], ["play", "Play"], ["friends", "Friends", 1], ["chat", "Messages", 2], ["ranks", "Ranks"]];
+const newCode = () => Array.from({ length: 6 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.random() * 32 | 0]).join("");
+function resetsIn() {
+  const n = /* @__PURE__ */ new Date();
+  const m = 1440 - (n.getUTCHours() * 60 + n.getUTCMinutes());
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+function FriendRow({ f, invited, onInvite, showDuo }) {
+  const off = f.status === "offline", busy = f.status === "match";
+  return /* @__PURE__ */ React.createElement("div", { className: "row" + (showDuo && f.duo ? " duo" : "") }, /* @__PURE__ */ React.createElement(Avatar, { id: f.id, label: f.name, size: showDuo && f.duo ? 56 : 40, status: f.status }), /* @__PURE__ */ React.createElement("div", { className: "t" }, /* @__PURE__ */ React.createElement("b", null, f.name, f.duo && /* @__PURE__ */ React.createElement("span", { className: "tag" }, "Duo")), /* @__PURE__ */ React.createElement("span", { className: "cap" }, f.note, showDuo && f.duo ? " · 6-day streak together" : "")), !off && !busy && /* @__PURE__ */ React.createElement("button", { className: "btn small invite", onClick: () => onInvite(f), "aria-label": (invited ? "Cancel invite to " : "Invite ") + f.name }, invited && /* @__PURE__ */ React.createElement(Icon, { n: "check", s: 16 }), invited ? "Invited" : "Invite"));
+}
+function Dialog({ title, onClose, children }) {
+  const ref = useRef();
+  useEffect(() => {
+    const from = document.activeElement;
+    const el = ref.current;
+    (el.querySelector("input") || el.querySelector("button")).focus();
+    const key = (e) => {
+      if (e.key === "Escape") onClose();
+      if (e.key !== "Tab") return;
+      const all = [...el.querySelectorAll("button:not(:disabled),input")], a = all[0], z = all[all.length - 1];
+      if (e.shiftKey && document.activeElement === a) {
+        e.preventDefault();
+        z.focus();
+      } else if (!e.shiftKey && document.activeElement === z) {
+        e.preventDefault();
+        a.focus();
+      }
+    };
+    addEventListener("keydown", key);
+    return () => {
+      removeEventListener("keydown", key);
+      from && from.focus && from.focus();
+    };
+  }, []);
+  return /* @__PURE__ */ React.createElement("div", { className: "scrim", onMouseDown: (e) => e.target === e.currentTarget && onClose() }, /* @__PURE__ */ React.createElement("div", { className: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title, ref }, /* @__PURE__ */ React.createElement("h2", null, title), children));
+}
+function CreateRoom({ start, onClose, onCreate }) {
+  const [g, setG] = useState(start || "ttt");
+  return /* @__PURE__ */ React.createElement(Dialog, { title: "Create a room", onClose }, /* @__PURE__ */ React.createElement("p", { className: "sm" }, "Pick a game. You'll get a code to share."), /* @__PURE__ */ React.createElement("div", { className: "pick" }, Object.entries(GAMES).map(([k, v]) => /* @__PURE__ */ React.createElement("button", { key: k, "aria-pressed": g === k, onClick: () => setG(k) }, /* @__PURE__ */ React.createElement("b", null, v.name), /* @__PURE__ */ React.createElement("span", { className: "cap" }, "2 players · ", v.len)))), /* @__PURE__ */ React.createElement("div", { className: "foot" }, /* @__PURE__ */ React.createElement("button", { className: "btn secondary", onClick: onClose }, "Cancel"), /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: () => onCreate(g) }, "Create room")));
+}
+function JoinCode({ onClose, onJoin }) {
+  const [code, setCode] = useState(""), [err, setErr] = useState("");
+  const submit = (e) => {
+    e.preventDefault();
+    if (code.length < 6) return setErr("Enter all 6 characters.");
+    if (/[01OI]/.test(code)) return setErr("Room codes never use 0, O, 1 or I. Check the code.");
+    onJoin(code);
+  };
+  return /* @__PURE__ */ React.createElement(Dialog, { title: "Join with code", onClose }, /* @__PURE__ */ React.createElement("form", { onSubmit: submit }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      id: "room-code",
+      className: "code",
+      maxLength: "6",
+      autoComplete: "off",
+      "aria-label": "Room code",
+      "aria-invalid": !!err,
+      value: code,
+      onChange: (e) => {
+        setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+        setErr("");
+      }
+    }
+  ), err && /* @__PURE__ */ React.createElement("p", { className: "err", role: "alert" }, /* @__PURE__ */ React.createElement(Icon, { n: "alert", s: 18 }), err), /* @__PURE__ */ React.createElement("div", { className: "foot" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "btn secondary", onClick: onClose }, "Cancel"), /* @__PURE__ */ React.createElement("button", { className: "btn primary" }, "Join room"))));
+}
+function Quests({ fresh }) {
+  const list = [["play", "Play 2 matches", 40, 1, 2], ["ranks", "Win 1 match", 30, 1, 1], ["friends", "Play a friend", 30, 0, 1]];
+  return /* @__PURE__ */ React.createElement("section", { className: "card a-quests", "aria-labelledby": "q" }, /* @__PURE__ */ React.createElement("div", { className: "sec-head" }, /* @__PURE__ */ React.createElement("h2", { id: "q" }, "Daily quests"), /* @__PURE__ */ React.createElement("span", { className: "cap" }, "Resets in ", /* @__PURE__ */ React.createElement("span", { className: "mono" }, resetsIn()))), list.map(([ic, t, xp, n, max]) => [ic, t, xp, fresh ? 0 : n, max]).map(([ic, t, xp, v, max]) => /* @__PURE__ */ React.createElement("div", { key: t, className: "quest" + (v === max ? " done" : "") }, /* @__PURE__ */ React.createElement("span", { className: "qi" }, /* @__PURE__ */ React.createElement(Icon, { n: v === max ? "check" : ic })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, t), /* @__PURE__ */ React.createElement("div", { className: "bar", role: "progressbar", "aria-label": t, "aria-valuenow": v, "aria-valuemin": "0", "aria-valuemax": max }, /* @__PURE__ */ React.createElement("i", { style: { width: v / max * 100 + "%" } })), /* @__PURE__ */ React.createElement("div", { className: "meta cap" }, /* @__PURE__ */ React.createElement("span", null, v === max ? "Done" : `${v} of ${max}`), /* @__PURE__ */ React.createElement("span", null, "+", xp, " XP"))))));
+}
+function App() {
+  const [mode, setMode] = useState("returning");
+  const [dialog, setDialog] = useState(null), [pop, setPop] = useState(null);
+  const [invited, setInvited] = useState({}), [toasts, setToasts] = useState([]);
+  const [muted, setMuted] = useState(false), [deaf, setDeaf] = useState(false), [party, setParty] = useState(true);
+  const [room, setRoom] = useState(null), [banner, setBanner] = useState(false), [proto, setProto] = useState(false);
+  const search = useRef();
+  const fresh = mode === "new";
+  const inParty = party && !fresh;
+  const toast = (text, icon = "check") => {
+    const id = Math.random();
+    setToasts((t) => [...t.slice(-2), { id, text, icon }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5e3);
+  };
+  const soon = (name) => toast(`${name} isn't part of this screen preview`, "alert");
+  const invite = (f) => {
+    const was = invited[f.id];
+    setInvited({ ...invited, [f.id]: !was });
+    toast(was ? `Invite to ${f.name} cancelled` : `Invite sent to ${f.name}`);
+  };
+  const copy = (text) => {
+    const done = () => toast("Copied " + text), fail = () => toast("Couldn't copy. Select the text instead", "alert");
+    try {
+      navigator.clipboard.writeText(text).then(done, fail);
+    } catch (e) {
+      fail();
+    }
+  };
+  useEffect(() => {
+    const key = (e) => {
+      if (e.key === "Escape") setPop(null);
+      if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        search.current.focus();
+      }
+      if (e.key.toLowerCase() === "m" && inParty) setMuted((m) => !m);
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [inParty]);
+  useEffect(() => {
+    if (!banner) return;
+    const t = setTimeout(() => setBanner(false), 3e4);
+    return () => clearTimeout(t);
+  }, [banner]);
+  const quick = [...FRIENDS.filter((f) => f.status !== "offline")].slice(0, 3);
+  const online = FRIENDS.filter((f) => f.status !== "offline"), offline = FRIENDS.filter((f) => f.status === "offline");
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("a", { href: "#main", className: "skip" }, "Skip to content"), /* @__PURE__ */ React.createElement("nav", { className: "rail", "aria-label": "Main" }, /* @__PURE__ */ React.createElement("div", { className: "brand" }, /* @__PURE__ */ React.createElement(Logo, null), /* @__PURE__ */ React.createElement("span", null, "DuoVerse")), NAV.map(([k, l, n]) => /* @__PURE__ */ React.createElement("button", { key: k, className: "nav", "aria-label": l, title: l, "aria-current": k === "home" ? "page" : void 0, onClick: () => k !== "home" && soon(l) }, /* @__PURE__ */ React.createElement(Icon, { n: k, s: 24 }), /* @__PURE__ */ React.createElement("span", null, l), n && !fresh ? /* @__PURE__ */ React.createElement("em", { className: "badge", style: { fontStyle: "normal" } }, n) : null)), /* @__PURE__ */ React.createElement("div", { style: { marginTop: "auto" } }), /* @__PURE__ */ React.createElement("button", { className: "nav", "aria-label": "Settings", title: "Settings", onClick: () => soon("Settings") }, /* @__PURE__ */ React.createElement(Icon, { n: "settings", s: 24 }), /* @__PURE__ */ React.createElement("span", null, "Settings")), /* @__PURE__ */ React.createElement("button", { className: "nav", "aria-label": "My profile", title: "My profile", onClick: () => soon("Profile") }, /* @__PURE__ */ React.createElement(Icon, { n: "me", s: 24 }), /* @__PURE__ */ React.createElement("span", null, "Me")), /* @__PURE__ */ React.createElement("div", { style: { height: "var(--activity)" } })), /* @__PURE__ */ React.createElement("header", { className: "top" }, /* @__PURE__ */ React.createElement("h1", null, "Home"), /* @__PURE__ */ React.createElement("label", { className: "search" }, /* @__PURE__ */ React.createElement(Icon, { n: "search" }), /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      id: "player-search",
+      ref: search,
+      placeholder: "Search players",
+      "aria-label": "Search players",
+      onKeyDown: (e) => {
+        if (e.key === "Enter" && e.target.value.trim()) soon("Player search");
+        if (e.key === "Escape") e.target.blur();
+      }
+    }
+  ), /* @__PURE__ */ React.createElement("kbd", null, "/")), /* @__PURE__ */ React.createElement("div", { className: "end" }, /* @__PURE__ */ React.createElement("button", { className: "icon", "aria-label": "Notifications", "aria-expanded": pop === "bell", onClick: () => setPop(pop === "bell" ? null : "bell") }, /* @__PURE__ */ React.createElement(Icon, { n: "bell", s: 24 }), !fresh && /* @__PURE__ */ React.createElement("span", { className: "badge" }, "2")), /* @__PURE__ */ React.createElement("button", { "aria-label": "My profile", onClick: () => soon("Profile"), style: { borderRadius: "50%" } }, /* @__PURE__ */ React.createElement(Avatar, { id: "tasnim", label: "Your avatar", size: 40 })))), /* @__PURE__ */ React.createElement("main", { id: "main" }, /* @__PURE__ */ React.createElement("div", { className: "wrap" }, /* @__PURE__ */ React.createElement("div", { className: "strip" }, /* @__PURE__ */ React.createElement(Avatar, { id: "tasnim", label: "Your avatar", size: 64 }), /* @__PURE__ */ React.createElement("div", { className: "who" }, /* @__PURE__ */ React.createElement("h2", null, fresh ? `Welcome, ${ME.name}` : ME.name), /* @__PURE__ */ React.createElement("div", { className: "xpline" }, /* @__PURE__ */ React.createElement("span", { className: "level" }, "Level ", fresh ? 1 : ME.level), /* @__PURE__ */ React.createElement("div", { className: "bar xp", role: "progressbar", "aria-label": "Experience", "aria-valuemin": "0", "aria-valuemax": ME.next, "aria-valuenow": fresh ? 0 : ME.xp }, /* @__PURE__ */ React.createElement("i", { style: { width: (fresh ? 0 : ME.xp / ME.next * 100) + "%" } })), /* @__PURE__ */ React.createElement("span", { className: "cap mono" }, fresh ? "0 / 100" : `${ME.xp} / ${ME.next}`, " XP")))), mode === "loading" ? /* @__PURE__ */ React.createElement("div", { className: "layout", "aria-busy": "true", "aria-label": "Loading home" }, [["hero", 330], ["quests", 300], ["recent", 220], ["featured", 220]].map(([a, h]) => /* @__PURE__ */ React.createElement("div", { key: a, className: "skel a-" + a, style: { height: h } }))) : /* @__PURE__ */ React.createElement("div", { className: "layout" }, /* @__PURE__ */ React.createElement("section", { className: "hero a-hero", "aria-labelledby": "hero" }, /* @__PURE__ */ React.createElement(Orbit, null), /* @__PURE__ */ React.createElement("div", { className: "hero-head" }, /* @__PURE__ */ React.createElement("h2", { id: "hero" }, fresh ? "Bring a friend into your verse" : "Play with friends"), /* @__PURE__ */ React.createElement("p", null, fresh ? "Share your ID, or add a friend by theirs." : `${online.length} friends are online right now.`), /* @__PURE__ */ React.createElement("div", { className: "hero-actions" }, /* @__PURE__ */ React.createElement("button", { className: "btn lg primary", onClick: () => fresh ? soon("Find friends") : setDialog({ type: "create" }) }, /* @__PURE__ */ React.createElement(Icon, { n: fresh ? "friends" : "plus" }), fresh ? "Add a friend" : "Create room"), /* @__PURE__ */ React.createElement("button", { className: "btn lg secondary", onClick: () => setDialog({ type: "join" }) }, /* @__PURE__ */ React.createElement(Icon, { n: "hash" }), "Join with code"))), /* @__PURE__ */ React.createElement("div", { className: "crew" }, fresh ? /* @__PURE__ */ React.createElement("div", { className: "row duo", style: { borderColor: "var(--border-strong)" } }, /* @__PURE__ */ React.createElement("div", { className: "t" }, /* @__PURE__ */ React.createElement("span", { className: "cap" }, "Your player ID"), /* @__PURE__ */ React.createElement("b", { className: "mono", style: { fontSize: 18 } }, ME.uid)), /* @__PURE__ */ React.createElement("button", { className: "btn secondary", onClick: () => copy(ME.uid) }, /* @__PURE__ */ React.createElement(Icon, { n: "copy", s: 16 }), "Copy")) : quick.map((f) => /* @__PURE__ */ React.createElement(FriendRow, { key: f.id, f, invited: invited[f.id], onInvite: invite, showDuo: true })))), /* @__PURE__ */ React.createElement(Quests, { fresh }), /* @__PURE__ */ React.createElement("section", { className: "a-recent", "aria-labelledby": "rec" }, /* @__PURE__ */ React.createElement("div", { className: "sec-head" }, /* @__PURE__ */ React.createElement("h2", { id: "rec" }, fresh ? "Featured games" : "Recently played"), /* @__PURE__ */ React.createElement("button", { className: "btn ghost small", onClick: () => soon("Play library") }, "All games")), mode === "error" ? /* @__PURE__ */ React.createElement("div", { className: "card fail", role: "alert" }, /* @__PURE__ */ React.createElement("p", { className: "err" }, /* @__PURE__ */ React.createElement(Icon, { n: "alert", s: 18 }), "Couldn't load your recent games. Check your connection and try again."), /* @__PURE__ */ React.createElement("button", { className: "btn secondary", onClick: () => setMode("returning") }, "Retry")) : /* @__PURE__ */ React.createElement("div", { className: "games" }, (fresh ? ["ttt", "four"] : ["four", "ttt"]).map((k, i) => /* @__PURE__ */ React.createElement("button", { key: k, className: "tile", onClick: () => setDialog({ type: "create", game: k }) }, /* @__PURE__ */ React.createElement(Art, { game: k }), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, GAMES[k].name), /* @__PURE__ */ React.createElement("span", { className: "cap" }, "2 players · ", GAMES[k].len, !fresh && (i ? " · Yesterday" : " · Today"))))), /* @__PURE__ */ React.createElement("button", { className: "tile browse", onClick: () => soon("Play library") }, /* @__PURE__ */ React.createElement(Icon, { n: "play", s: 32 }), /* @__PURE__ */ React.createElement("b", null, "Browse games")))), /* @__PURE__ */ React.createElement("section", { className: "featured a-featured", "aria-labelledby": "feat" }, /* @__PURE__ */ React.createElement(Art, { game: "memory" }), /* @__PURE__ */ React.createElement("div", { className: "body" }, /* @__PURE__ */ React.createElement("span", { className: "cap" }, "Featured game"), /* @__PURE__ */ React.createElement("h3", { id: "feat" }, "Memory Match"), /* @__PURE__ */ React.createElement("p", { className: "sm" }, "Take turns flipping cards. Remember what your friend reveals and claim more pairs."), /* @__PURE__ */ React.createElement("button", { className: "btn secondary", onClick: () => setDialog({ type: "create", game: "memory" }) }, "Play Memory Match")))))), /* @__PURE__ */ React.createElement("aside", { className: "friends", "aria-label": "Friends online" }, /* @__PURE__ */ React.createElement("h2", null, "Friends"), fresh ? /* @__PURE__ */ React.createElement("p", { className: "sm", style: { marginTop: 12 } }, "No friends yet. Add someone by their player ID.") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "cap head" }, "Online, ", online.length), online.map((f) => /* @__PURE__ */ React.createElement(FriendRow, { key: f.id, f, invited: invited[f.id], onInvite: invite })), /* @__PURE__ */ React.createElement("span", { className: "cap head" }, "Offline, ", offline.length), offline.map((f) => /* @__PURE__ */ React.createElement(FriendRow, { key: f.id, f })))), (inParty || room) && /* @__PURE__ */ React.createElement("div", { className: "activity", role: "region", "aria-label": "Activity bar" }, /* @__PURE__ */ React.createElement("div", { className: "group" }, room && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "btn secondary small", onClick: () => soon("The waiting room") }, "Return to room"), /* @__PURE__ */ React.createElement("button", { className: "btn ghost small mono", "aria-label": "Copy room code " + room.code, onClick: () => copy(room.code) }, room.code))), inParty && /* @__PURE__ */ React.createElement("div", { className: "group" }, /* @__PURE__ */ React.createElement("button", { className: "group", "aria-expanded": pop === "party", "aria-label": "Open party panel", onClick: () => setPop(pop === "party" ? null : "party") }, /* @__PURE__ */ React.createElement("span", { className: "faces" }, /* @__PURE__ */ React.createElement("span", { className: muted ? "" : "speaking" }, /* @__PURE__ */ React.createElement(Avatar, { id: "tasnim", label: "You", size: 32 })), /* @__PURE__ */ React.createElement(Avatar, { id: "nusrat", label: "Nusrat", size: 32 })), !room && /* @__PURE__ */ React.createElement("span", { className: "party-text" }, /* @__PURE__ */ React.createElement("b", null, "Party voice"), /* @__PURE__ */ React.createElement("span", { className: "cap" }, deaf ? "Deafened" : muted ? "You are muted" : "Live with Nusrat"))), /* @__PURE__ */ React.createElement("button", { className: "icon filled" + (muted ? " on" : ""), "aria-pressed": muted, "aria-label": muted ? "Unmute (M)" : "Mute (M)", title: muted ? "Unmute (M)" : "Mute (M)", onClick: () => setMuted(!muted) }, /* @__PURE__ */ React.createElement(Icon, { n: muted ? "micoff" : "mic" })), /* @__PURE__ */ React.createElement("button", { className: "icon filled" + (deaf ? " on" : ""), "aria-pressed": deaf, "aria-label": deaf ? "Undeafen" : "Deafen", title: deaf ? "Undeafen" : "Deafen", onClick: () => setDeaf(!deaf) }, /* @__PURE__ */ React.createElement(Icon, { n: "head" })), /* @__PURE__ */ React.createElement("button", { className: "icon filled leave", "aria-label": "Leave party", title: "Leave party", onClick: () => {
+    setParty(false);
+    setPop(null);
+    toast("You left the party");
+  } }, /* @__PURE__ */ React.createElement(Icon, { n: "leave" })))), /* @__PURE__ */ React.createElement("nav", { className: "tabs", "aria-label": "Main" }, [["home", "Home"], ["play", "Play"], ["friends", "Friends", 1], ["chat", "Chats", 2], ["me", "Me"]].map(([k, l, n]) => /* @__PURE__ */ React.createElement("button", { key: k, "aria-current": k === "home" ? "page" : void 0, onClick: () => k !== "home" && soon(l) }, /* @__PURE__ */ React.createElement(Icon, { n: k, s: 24 }), l, n && !fresh ? /* @__PURE__ */ React.createElement("span", { className: "badge" }, n) : null))), pop === "bell" && /* @__PURE__ */ React.createElement("div", { className: "pop bell", role: "dialog", "aria-label": "Notifications" }, /* @__PURE__ */ React.createElement("h3", null, "Notifications"), fresh ? /* @__PURE__ */ React.createElement("p", { className: "sm" }, "Nothing yet. Invites and requests show up here.") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "row", style: { background: "none", padding: "12px 0 0" } }, /* @__PURE__ */ React.createElement(Avatar, { id: "arif", label: "Arif", size: 40 }), /* @__PURE__ */ React.createElement("div", { className: "t" }, /* @__PURE__ */ React.createElement("b", null, "Friend request from Arif K."), /* @__PURE__ */ React.createElement("span", { className: "cap mono" }, "DV-4HXD-2MRT"))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, margin: "8px 0 0 52px" } }, /* @__PURE__ */ React.createElement("button", { className: "btn primary small", onClick: () => {
+    toast("Friend request accepted");
+    setPop(null);
+  } }, "Accept"), /* @__PURE__ */ React.createElement("button", { className: "btn secondary small", onClick: () => setPop(null) }, "Decline")), /* @__PURE__ */ React.createElement("div", { className: "row", style: { background: "none", padding: "16px 0 0" } }, /* @__PURE__ */ React.createElement(Avatar, { id: "nusrat", label: "Nusrat", size: 40 }), /* @__PURE__ */ React.createElement("div", { className: "t" }, /* @__PURE__ */ React.createElement("b", null, "Nusrat sent you a message"), /* @__PURE__ */ React.createElement("span", { className: "cap" }, "12 minutes ago"))))), pop === "party" && /* @__PURE__ */ React.createElement("div", { className: "pop party", role: "dialog", "aria-label": "Party" }, /* @__PURE__ */ React.createElement("h3", null, "Party, 2 of 4"), /* @__PURE__ */ React.createElement("div", { className: "row", style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement(Avatar, { id: "tasnim", label: "You", status: "voice" }), /* @__PURE__ */ React.createElement("div", { className: "t" }, /* @__PURE__ */ React.createElement("b", null, "You"), /* @__PURE__ */ React.createElement("span", { className: "cap" }, muted ? "Muted" : "Microphone on"))), /* @__PURE__ */ React.createElement("div", { className: "row", style: { marginTop: 8 } }, /* @__PURE__ */ React.createElement(Avatar, { id: "nusrat", label: "Nusrat", status: "voice" }), /* @__PURE__ */ React.createElement("div", { className: "t" }, /* @__PURE__ */ React.createElement("b", null, "Nusrat"), /* @__PURE__ */ React.createElement("span", { className: "cap" }, "Microphone on"))), /* @__PURE__ */ React.createElement("button", { className: "btn secondary", style: { width: "100%", marginTop: 12 }, onClick: () => soon("Party invites") }, /* @__PURE__ */ React.createElement(Icon, { n: "plus", s: 16 }), "Invite a friend")), banner && /* @__PURE__ */ React.createElement("div", { className: "pop banner", role: "status" }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 12, alignItems: "center" } }, /* @__PURE__ */ React.createElement(Avatar, { id: "rafi", label: "Rafi", size: 40 }), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "Rafi invited you"), /* @__PURE__ */ React.createElement("div", { className: "cap" }, "Tic Tac Toe · expires soon"))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 12 } }, /* @__PURE__ */ React.createElement("button", { className: "btn primary small", onClick: () => {
+    setBanner(false);
+    setRoom({ code: newCode(), game: "ttt" });
+    toast("Joined Rafi’s room");
+  } }, "Join room"), /* @__PURE__ */ React.createElement("button", { className: "btn secondary small", onClick: () => setBanner(false) }, "Not now"))), /* @__PURE__ */ React.createElement("div", { className: "toasts", "aria-live": "polite" }, toasts.map((t) => /* @__PURE__ */ React.createElement("div", { key: t.id, className: "toast" }, /* @__PURE__ */ React.createElement("span", { style: { color: t.icon === "check" ? "var(--success)" : "var(--info)" } }, /* @__PURE__ */ React.createElement(Icon, { n: t.icon })), t.text))), dialog?.type === "create" && /* @__PURE__ */ React.createElement(CreateRoom, { start: dialog.game, onClose: () => setDialog(null), onCreate: (g) => {
+    const code = newCode();
+    setRoom({ code, game: g });
+    setDialog(null);
+    toast(`${GAMES[g].name} room ${code} is ready`);
+  } }), dialog?.type === "join" && /* @__PURE__ */ React.createElement(JoinCode, { onClose: () => setDialog(null), onJoin: (code) => {
+    setRoom({ code });
+    setDialog(null);
+    toast(`Joined room ${code}`);
+  } }), /* @__PURE__ */ React.createElement("div", { className: "proto" }, proto && /* @__PURE__ */ React.createElement("div", null, [["returning", "Returning player"], ["new", "New player"], ["loading", "Loading"], ["error", "Section error"]].map(([k, l]) => /* @__PURE__ */ React.createElement("button", { key: k, "aria-pressed": mode === k, onClick: () => {
+    setMode(k);
+    setPop(null);
+    setRoom(null);
+    setBanner(false);
+    setParty(true);
+  } }, l)), /* @__PURE__ */ React.createElement("button", { onClick: () => {
+    setBanner(true);
+    setProto(false);
+  } }, "Incoming invite")), /* @__PURE__ */ React.createElement("button", { "aria-expanded": proto, onClick: () => setProto(!proto) }, "Preview states")));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(App, null));
+</script></body></html>
