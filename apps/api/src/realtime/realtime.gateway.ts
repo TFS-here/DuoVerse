@@ -320,13 +320,35 @@ export class RealtimeGateway
 
   async forceDisconnectUser(event: ControlDisconnectEvent): Promise<void> {
     if (!this.server) return;
-    const sockets = await this.server.in(`user:${event.uid}`).fetchSockets();
-    for (const sock of sockets) {
-      const sData = sock.data as Partial<AuthedSocketData>;
-      if (!event.sessionId || sData.sessionId === event.sessionId) {
-        sock.emit("system:session_revoked", { reason: event.reason });
-        sock.disconnect(true);
+    // Disconnect local pod sockets directly (zero extra Redis adapter RPC needed).
+    try {
+      const localSockets = await this.server.local.in(`user:${event.uid}`).fetchSockets();
+      for (const sock of localSockets) {
+        const sData = sock.data as Partial<AuthedSocketData>;
+        if (!event.sessionId || sData.sessionId === event.sessionId) {
+          sock.emit("system:session_revoked", { reason: event.reason });
+          sock.disconnect(true);
+        }
       }
+    } catch (error) {
+      this.logger.warn("realtime_force_disconnect_local_failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+    // Also sweep across pods via the Redis adapter in case another pod's control sub lagged.
+    try {
+      const remoteSockets = await this.server.in(`user:${event.uid}`).fetchSockets();
+      for (const sock of remoteSockets) {
+        const sData = sock.data as Partial<AuthedSocketData>;
+        if (!event.sessionId || sData.sessionId === event.sessionId) {
+          sock.emit("system:session_revoked", { reason: event.reason });
+          sock.disconnect(true);
+        }
+      }
+    } catch (error) {
+      this.logger.warn("realtime_force_disconnect_remote_failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
     }
   }
 
@@ -405,44 +427,70 @@ export class RealtimeGateway
   }
 
   async handleConnection(socket: AuthedSocket): Promise<void> {
-    const auth = await this.authenticateHandshake(socket.handshake);
-    if (!auth.ok) {
-      socket.emit("system:error", { code: auth.reason });
+    try {
+      const auth = await this.authenticateHandshake(socket.handshake);
+      if (!auth.ok) {
+        socket.emit("system:error", { code: auth.reason });
+        socket.disconnect(true);
+        return;
+      }
+
+      socket.data = auth.data;
+      await socket.join(`user:${auth.data.uid}`);
+
+      // Close logout-during-handshake race: verify session is still active after joining user room.
+      const stillActive = await this.authRepo.findActiveSessionByTokenHash(
+        auth.data.sessionTokenHash,
+        new Date(),
+      );
+      if (!stillActive || isUserCurrentlySuspended(stillActive.user, new Date())) {
+        socket.emit("system:session_revoked", {
+          reason: stillActive ? "suspended" : "revoked",
+        });
+        socket.disconnect(true);
+        return;
+      }
+
+      const update = await this.presence.handleConnect(auth.data.uid, socket.id);
+      this.broadcastPresence(update);
+
+      const friendsPresence = await this.presence.getVisibleFriendPresenceSnapshot(auth.data.uid);
+      socket.emit("presence:snapshot", { items: friendsPresence });
+
+      // Replay any pending/expired-lease match:ended & message:new outbox events via unified relays.
+      // Never emits directly or marks delivered before receiving authenticated client ACKs.
+      await this.outboxRelay.dispatchForRecipient(auth.data.uid);
+      await this.messageOutboxRelay?.dispatchForRecipient(auth.data.uid);
+    } catch (error) {
+      this.logger.warn("realtime_handle_connection_failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      socket.emit("system:error", { code: "INTERNAL_ERROR" });
       socket.disconnect(true);
-      return;
     }
-
-    socket.data = auth.data;
-    await socket.join(`user:${auth.data.uid}`);
-
-    const update = await this.presence.handleConnect(auth.data.uid, socket.id);
-    this.broadcastPresence(update);
-
-    const friendsPresence = await this.presence.getVisibleFriendPresenceSnapshot(auth.data.uid);
-    socket.emit("presence:snapshot", { items: friendsPresence });
-
-    // Replay any pending/expired-lease match:ended & message:new outbox events via unified relays.
-    // Never emits directly or marks delivered before receiving authenticated client ACKs.
-    await this.outboxRelay.dispatchForRecipient(auth.data.uid);
-    await this.messageOutboxRelay?.dispatchForRecipient(auth.data.uid);
   }
 
   async handleDisconnect(socket: AuthedSocket): Promise<void> {
     const uid = socket.data?.uid;
     if (!uid) return;
+    try {
+      const update = await this.presence.handleDisconnect(uid, socket.id);
+      this.broadcastPresence(update);
 
-    const update = await this.presence.handleDisconnect(uid, socket.id);
-    this.broadcastPresence(update);
-
-    const activeCode = socket.data?.activeRoomCode ?? (await this.kv.getUserActiveRoom(uid));
-    if (activeCode) {
-      const remainingSessions = await this.kv.countPresenceSessions(uid);
-      if (remainingSessions === 0) {
-        const roomState = await this.rooms.markDisconnected(uid, activeCode);
-        if (roomState) {
-          this.server.to(`room:${activeCode}`).emit("room:state", { room: roomState });
+      const activeCode = socket.data?.activeRoomCode ?? (await this.kv.getUserActiveRoom(uid));
+      if (activeCode) {
+        const remainingSessions = await this.kv.countPresenceSessions(uid);
+        if (remainingSessions === 0) {
+          const roomState = await this.rooms.markDisconnected(uid, activeCode);
+          if (roomState) {
+            this.server.to(`room:${activeCode}`).emit("room:state", { room: roomState });
+          }
         }
       }
+    } catch (error) {
+      this.logger.warn("realtime_handle_disconnect_failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
     }
   }
 

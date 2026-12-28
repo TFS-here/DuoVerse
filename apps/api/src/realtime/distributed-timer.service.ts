@@ -181,7 +181,14 @@ export class DistributedTimerService implements OnModuleDestroy {
         }
       }
     } finally {
-      await this.kv.completeTimer(job.jobId, job.roomCode, job.type);
+      try {
+        await this.kv.completeTimer(job.jobId, job.roomCode, job.type);
+      } catch (error) {
+        this.logger.warn("distributed_timer_complete_error", {
+          jobId: job.jobId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
+      }
     }
   }
 

@@ -219,16 +219,32 @@ async function connectSocket(port: number, rawSessionToken: string): Promise<Soc
     timeout: 4_000,
   });
 
+  // Wait for `presence:snapshot` (proves handleConnection finished auth + socket.join("user:<uid>")).
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("socket connect timeout")), 4_500);
-    socket.once("connect", () => {
+    const timer = setTimeout(() => reject(new Error("socket ready timeout (presence:snapshot)")), 4_500);
+    const done = () => {
       clearTimeout(timer);
+      socket.off("system:error", onErr);
+      socket.off("disconnect", onDisc);
+      socket.off("connect_error", onConnErr);
       resolve();
-    });
-    socket.once("connect_error", (err) => {
+    };
+    const onErr = (err: { code?: string }) => {
+      clearTimeout(timer);
+      reject(new Error(`socket rejected with system:error ${err?.code ?? "unknown"}`));
+    };
+    const onDisc = (reason: string) => {
+      clearTimeout(timer);
+      reject(new Error(`socket disconnected before presence:snapshot: ${reason}`));
+    };
+    const onConnErr = (err: Error) => {
       clearTimeout(timer);
       reject(err);
-    });
+    };
+    socket.once("presence:snapshot", done);
+    socket.once("system:error", onErr);
+    socket.once("disconnect", onDisc);
+    socket.once("connect_error", onConnErr);
   });
   return socket;
 }
