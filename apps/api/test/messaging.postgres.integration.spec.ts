@@ -290,8 +290,22 @@ test(
       assert.equal(await messaging.getConversationForActor(convId, UIDS[0]), null);
       assert.equal(await messaging.getConversationForActor(convId, UIDS[1]), null);
 
+      // M13.3: createBlockAndCleanup() already suppresses all unresolved outbox rows transactionally,
+      // so a subsequent suppressPendingOutboxForPair() call is an idempotent no-op (suppressedCount === 0).
+      const suppressedByBlockCount = await prisma.messageDeliveryOutbox.count({
+        where: {
+          conversationId: convId,
+          status: "failed",
+          lastError: "SUPPRESSED_BY_BLOCK",
+          leaseToken: null,
+          deliveryAttemptId: null,
+          lockedUntil: null,
+        },
+      });
+      assert.ok(suppressedByBlockCount >= 9);
+
       const suppressed = await messaging.suppressPendingOutboxForPair(UIDS[0], UIDS[1], now);
-      assert.ok(suppressed.suppressedCount >= 1);
+      assert.equal(suppressed.suppressedCount, 0);
       const remainingUnsuppressed = await prisma.messageDeliveryOutbox.count({
         where: {
           conversationId: convId,
