@@ -27,7 +27,6 @@ import { RedisService } from "../src/cache/redis.service";
 import { APP_ENV } from "../src/config/config.module";
 import type { AppEnv } from "../src/config/env.schema";
 import { DatabaseModule } from "../src/database/database.module";
-import { PrismaService } from "../src/database/prisma.service";
 import { GAMES_REPOSITORY } from "../src/games/games.constants";
 import { GamesService } from "../src/games/games.service";
 import { PrismaGamesRepository } from "../src/games/prisma-games.repository";

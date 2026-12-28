@@ -26,7 +26,6 @@ import {
 } from "../src/auth/auth.constants";
 import type { EmailSender } from "../src/auth/auth.types";
 import { AuthService } from "../src/auth/auth.service";
-import { sha256Hex } from "../src/auth/crypto.util";
 import { PrismaAuthRepository } from "../src/auth/prisma-auth.repository";
 import { RedisRateLimiterService } from "../src/auth/redis-rate-limiter.service";
 import { RedisSessionRevocationPublisher } from "../src/auth/redis-session-revocation-publisher.service";
