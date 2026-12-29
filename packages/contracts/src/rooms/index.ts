@@ -62,18 +62,6 @@ export const JoinQueueRequestSchema = z
   })
   .strict();
 
-export const VoiceTokenResponseSchema = z
-  .object({
-    partyId: NonEmptyIdSchema,
-    roomName: z.string().min(1),
-    url: z.string().url(),
-    /** Short-lived audio-only LiveKit JWT (never cached in localStorage). */
-    token: z.string().min(16),
-    expiresAtIso: IsoDateTimeSchema,
-  })
-  .strict();
-
 export type RoomStatus = z.infer<typeof RoomStatusSchema>;
 export type RoomStateDTO = z.infer<typeof RoomStateSchema>;
 export type RoomInviteDTO = z.infer<typeof RoomInviteSchema>;
-export type VoiceTokenResponseDTO = z.infer<typeof VoiceTokenResponseSchema>;

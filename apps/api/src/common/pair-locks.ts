@@ -9,11 +9,22 @@ export type PairTxClient = Prisma.TransactionClient;
  * pair serialize safely (global L1 lock shared across M11 & M13).
  */
 export async function lockUidPair(tx: PairTxClient, uidA: string, uidB: string): Promise<void> {
-  const [low, high] = orderUidPair(uidA, uidB);
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`social:${low}`}, 0))`;
-  if (high !== low) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`social:${high}`}, 0))`;
+  await lockUidList(tx, [uidA, uidB]);
+}
+
+/**
+ * Acquires deduplicated PostgreSQL transaction-scoped advisory locks in canonical ascending
+ * lexicographical order using the shared `social:<uid>` namespace (M11 & M13.5 admission
+ * serialization against `all_active` revocation parent creation).
+ */
+export async function lockUidList(tx: PairTxClient, uids: readonly string[]): Promise<string[]> {
+  const canonical = [...new Set(uids.filter((u) => u.length > 0))].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  for (const uid of canonical) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`social:${uid}`}, 0))`;
   }
+  return canonical;
 }
 
 export async function txIsBlockedEitherWay(

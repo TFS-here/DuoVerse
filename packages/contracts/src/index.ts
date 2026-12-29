@@ -14,3 +14,4 @@ export * from "./settings/index.ts";
 export * from "./reports/index.ts";
 export * from "./admin/index.ts";
 export * from "./realtime/index.ts";
+export * from "./voice/index.ts";

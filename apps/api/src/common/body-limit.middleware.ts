@@ -103,7 +103,14 @@ export function applyBoundedJsonBodyParser(
   limitBytes = MAX_HTTP_JSON_BODY_BYTES,
 ): void {
   app.use(createContentLengthGuardMiddleware(limitBytes));
-  app.useBodyParser("json", { limit: limitBytes, strict: true });
+  app.useBodyParser("json", {
+    limit: limitBytes,
+    strict: true,
+    type: ["application/json", "application/*+json"],
+    verify: (req: { rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+      req.rawBody = buf;
+    },
+  });
   app.use((err: BodyParserError, req: MinimalRequest, res: MinimalResponse, next: (e?: unknown) => void) => {
     bodyParserErrorMiddleware(err, req as RequestWithId, res, next);
   });
