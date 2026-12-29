@@ -582,7 +582,7 @@ test(
       assert.equal(await store.getRoom(code), null);
 
       const badCreateOps = await store.createRoomIfAbsent(makeSampleRoom(code, 1), 120, [
-        { op: "invalid" } as never,
+        { op: "cancel", type: "invalid" } as never,
       ]);
       assert.deepEqual(badCreateOps, { status: "invalid_input" });
       assert.equal(await store.getRoom(code), null);
