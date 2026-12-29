@@ -16,6 +16,7 @@ import { DEFAULT_AVATAR_CONFIG, RATE_LIMITER } from "../auth/auth.constants";
 import type { RateLimiter } from "../auth/auth.types";
 import { ApiException } from "../common/api-exception";
 import { MessagingRealtimeBridgeService } from "../common/messaging-realtime-bridge.service";
+import { VoiceRealtimeBridgeService } from "../common/voice-realtime-bridge.service";
 import {
   assertMinorPrivacyUpdateAllowed,
   resolveEffectivePrivacy,
@@ -83,6 +84,7 @@ export class SocialService {
     @Inject(SOCIAL_REPOSITORY) private readonly repo: SocialRepository,
     @Inject(RATE_LIMITER) private readonly rateLimiter: RateLimiter,
     @Optional() private readonly realtimeBridge?: MessagingRealtimeBridgeService,
+    @Optional() private readonly voiceBridge?: VoiceRealtimeBridgeService,
   ) {}
 
   private async enforceLimit(bucket: string, key: string, limit: number, windowSeconds: number) {
@@ -489,6 +491,7 @@ export class SocialService {
         message: "You are not friends with this player.",
       });
     }
+    this.voiceBridge?.notifyRevocationCommitted();
   }
 
   // ---------- Duo ----------
@@ -766,6 +769,7 @@ export class SocialService {
         message: "You do not have an active Duo.",
       });
     }
+    this.voiceBridge?.notifyRevocationCommitted();
     return { cooldownUntil: cooldownUntil.toISOString() };
   }
 
@@ -823,6 +827,7 @@ export class SocialService {
         });
       }
     }
+    this.voiceBridge?.notifyRevocationCommitted();
     return { uid: targetUid, blocked: true as const };
   }
 
@@ -899,14 +904,17 @@ export class SocialService {
         retryAfterSeconds: Math.ceil(REPORT_DEDUPE_WINDOW_MS / 1_000),
       });
     }
-    if (input.alsoBlock && this.realtimeBridge && this.repo.findConversationIdForPair) {
-      const convId = await this.repo.findConversationIdForPair(actorUid, input.targetUid);
-      if (convId) {
-        this.realtimeBridge.notifyConversationRemoved({
-          conversationId: convId,
-          participantUids: [actorUid, input.targetUid],
-          removedAtIso: now.toISOString(),
-        });
+    if (input.alsoBlock) {
+      this.voiceBridge?.notifyRevocationCommitted();
+      if (this.realtimeBridge && this.repo.findConversationIdForPair) {
+        const convId = await this.repo.findConversationIdForPair(actorUid, input.targetUid);
+        if (convId) {
+          this.realtimeBridge.notifyConversationRemoved({
+            conversationId: convId,
+            participantUids: [actorUid, input.targetUid],
+            removedAtIso: now.toISOString(),
+          });
+        }
       }
     }
     return toMyReportDto(res.report);

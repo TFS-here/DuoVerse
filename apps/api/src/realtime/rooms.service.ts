@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { HttpStatus, Inject, Injectable } from "@nestjs/common";
+import { HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import {
   ROOM_PRESET_PHRASE_MAP,
   type GameId,
@@ -12,6 +12,7 @@ import {
 } from "@duoverse/contracts";
 import { DEFAULT_AVATAR_CONFIG } from "../auth/auth.constants";
 import { ApiException } from "../common/api-exception";
+import { VoiceRealtimeBridgeService } from "../common/voice-realtime-bridge.service";
 import { GamesService } from "../games/games.service";
 import { SOCIAL_REPOSITORY } from "../social/social.constants";
 import type { SocialRepository, SocialUserRecord } from "../social/social.types";
@@ -25,6 +26,7 @@ import {
   IDEMPOTENCY_TTL_SECONDS,
   INVITE_TTL_MS,
   MAX_CAS_RETRIES,
+  MAX_GAMEPLAY_ROOM_RECORD_BYTES,
   MAX_IDEMPOTENCY_RECORDS,
   MEMORY_MISMATCH_MS,
   REALTIME_KV_STORE,
@@ -40,6 +42,7 @@ import type {
   RealtimeKvStore,
   RoomIdempotencyEntry,
   RoomInviteRepository,
+  RoomVoiceRevocationIntent,
   ServerRoomRecord,
   ServerRoomSlot,
 } from "./realtime.types";
@@ -88,6 +91,7 @@ export class RoomsService {
     @Inject(SOCIAL_REPOSITORY) private readonly socialRepo: SocialRepository,
     private readonly matchEngine: MatchEngineService,
     private readonly gamesService: GamesService,
+    @Optional() private readonly voiceBridge?: VoiceRealtimeBridgeService,
   ) {}
 
   private bump(room: ServerRoomRecord, now: Date): void {
@@ -224,6 +228,7 @@ export class RoomsService {
           code: "ROOM_NOT_FOUND",
           message: "Room not found or has closed.",
         });
+      case "closed_with_pending_intent":
       case "corrupted_room":
       case "wrong_type":
       case "invalid_input":
@@ -282,27 +287,41 @@ export class RoomsService {
     }
 
     const iso = now.toISOString();
-    const room = await this.allocateRoom((code) => ({
-      code,
-      gameId,
-      hostUid,
-      version: 1,
-      status: "waiting",
-      slots: [
-        {
-          player: toSlotPlayer(host),
-          ready: false,
-          connected: true,
-          wantsRematch: false,
-          disconnectedAtIso: null,
-        },
-        null,
-      ],
-      match: null,
-      deadlineIso: null,
-      createdAtIso: iso,
-      updatedAtIso: iso,
-    }));
+    const writeSoloRoom = (initialVoiceStatus: "open" | "revoked") =>
+      this.allocateRoom((code) => ({
+        code,
+        gameId,
+        hostUid,
+        version: 1,
+        status: "waiting",
+        voiceEpoch: 1,
+        voiceStatus: initialVoiceStatus,
+        slots: [
+          {
+            player: toSlotPlayer(host),
+            ready: false,
+            connected: true,
+            wantsRematch: false,
+            disconnectedAtIso: null,
+          },
+          null,
+        ],
+        match: null,
+        deadlineIso: null,
+        createdAtIso: iso,
+        updatedAtIso: iso,
+      }));
+
+    const room = this.voiceBridge
+      ? await this.voiceBridge.runSerializedRoomAdmission({
+          resultingSeatUids: [hostUid],
+          now,
+          onWrite: writeSoloRoom,
+          onCompensate: async () => {
+            await this.kv.clearUserActiveRoom(hostUid);
+          },
+        })
+      : await writeSoloRoom("open");
 
     await this.kv.setUserActiveRoom(hostUid, room.code, ROOM_TTL_SECONDS);
     return this.matchEngine.projectRoomState(room);
@@ -329,37 +348,49 @@ export class RoomsService {
 
     const iso = now.toISOString();
     const countdownDeadline = new Date(now.getTime() + COUNTDOWN_MS).toISOString();
-    // Atomic room allocation + countdown timer scheduling inside one Lua script.
-    const room = await this.allocateRoom(
-      (code) => ({
-        code,
-        gameId,
-        hostUid: uidA,
-        version: 1,
-        status: "countdown",
-        slots: [
-          {
-            player: toSlotPlayer(userA),
-            ready: true,
-            connected: true,
-            wantsRematch: false,
-            disconnectedAtIso: null,
-          },
-          {
-            player: toSlotPlayer(userB),
-            ready: true,
-            connected: true,
-            wantsRematch: false,
-            disconnectedAtIso: null,
-          },
-        ],
-        match: null,
-        deadlineIso: countdownDeadline,
-        createdAtIso: iso,
-        updatedAtIso: iso,
-      }),
-      (candidate) => [this.buildScheduleOp(candidate, "countdown", COUNTDOWN_MS, now)],
-    );
+    // Atomic room allocation + countdown timer scheduling inside one Lua script,
+    // serialized under `lockUidList([uidA, uidB])` against `all_active` revocations.
+    const writeMatchedRoom = (initialVoiceStatus: "open" | "revoked") =>
+      this.allocateRoom(
+        (code) => ({
+          code,
+          gameId,
+          hostUid: uidA,
+          version: 1,
+          status: "countdown",
+          voiceEpoch: 1,
+          voiceStatus: initialVoiceStatus,
+          slots: [
+            {
+              player: toSlotPlayer(userA),
+              ready: true,
+              connected: true,
+              wantsRematch: false,
+              disconnectedAtIso: null,
+            },
+            {
+              player: toSlotPlayer(userB),
+              ready: true,
+              connected: true,
+              wantsRematch: false,
+              disconnectedAtIso: null,
+            },
+          ],
+          match: null,
+          deadlineIso: countdownDeadline,
+          createdAtIso: iso,
+          updatedAtIso: iso,
+        }),
+        (candidate) => [this.buildScheduleOp(candidate, "countdown", COUNTDOWN_MS, now)],
+      );
+
+    const room = this.voiceBridge
+      ? await this.voiceBridge.runSerializedRoomAdmission({
+          resultingSeatUids: [uidA, uidB],
+          now,
+          onWrite: writeMatchedRoom,
+        })
+      : await writeMatchedRoom("open");
 
     await this.kv.setUserActiveRoom(uidA, room.code, ROOM_TTL_SECONDS);
     await this.kv.setUserActiveRoom(uidB, room.code, ROOM_TTL_SECONDS);
@@ -394,9 +425,11 @@ export class RoomsService {
    * Reconnects can NEVER overwrite a newer concurrent move.
    */
   async joinRoom(actorUid: string, code: string, now = new Date()): Promise<RoomStateDTO> {
+    let lockTargetUids: string[] | null = null;
+
     for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
-      const room = await this.kv.getRoom(code);
-      if (!room || room.status === "closed") {
+      const preRoom = await this.kv.getRoom(code);
+      if (!preRoom || preRoom.status === "closed") {
         throw new ApiException({
           status: HttpStatus.NOT_FOUND,
           code: "ROOM_NOT_FOUND",
@@ -404,82 +437,140 @@ export class RoomsService {
         });
       }
 
-      const expectedVersion = room.version;
-      const existingIdx = room.slots.findIndex((s) => s?.player.uid === actorUid);
-      let cancelGrace = false;
+      const preExistingIdx = preRoom.slots.findIndex((s) => s?.player.uid === actorUid);
+      const isNewSeat = preExistingIdx === -1;
 
-      if (existingIdx !== -1) {
-        const slot = room.slots[existingIdx]!;
-        slot.connected = true;
-        slot.disconnectedAtIso = null;
-        if (room.status === "reconnecting" && room.slots.every((s) => !s || s.connected)) {
-          room.status = "playing";
-          room.deadlineIso = room.match?.turnDeadlineIso ?? null;
-          cancelGrace = true;
-        }
-      } else {
-        for (const slot of room.slots) {
-          if (slot && (await this.socialRepo.isBlockedEitherWay(actorUid, slot.player.uid))) {
-            throw new ApiException({
-              status: HttpStatus.NOT_FOUND,
-              code: "ROOM_NOT_FOUND",
-              message: "Room not found or has closed.",
-            });
-          }
-        }
-        const openIdx = room.slots.findIndex((s) => s === null);
-        if (openIdx === -1) {
-          throw new ApiException({
-            status: HttpStatus.CONFLICT,
-            code: "ROOM_FULL",
-            message: "This room is already full.",
-          });
-        }
-        const user = await this.socialRepo.findUserByUid(actorUid);
-        if (!user) {
+      const executeAttempt = async (
+        initialVoiceStatus?: "open" | "revoked",
+        lockedSet?: ReadonlySet<string>,
+      ): Promise<
+        | { done: true; dto: RoomStateDTO }
+        | { done: false; retryWithUids?: string[] }
+      > => {
+        const room = await this.kv.getRoom(code);
+        if (!room || room.status === "closed") {
           throw new ApiException({
             status: HttpStatus.NOT_FOUND,
-            code: "PLAYER_NOT_FOUND",
-            message: "Player not found.",
+            code: "ROOM_NOT_FOUND",
+            message: "Room not found or has closed.",
           });
         }
-        room.slots[openIdx] = {
-          player: toSlotPlayer(user),
-          ready: false,
-          connected: true,
-          wantsRematch: false,
-          disconnectedAtIso: null,
-        };
-      }
 
-      this.bump(room, now);
-      const joinTimerOps: CasTimerOp[] | undefined = cancelGrace
-        ? [{ op: "cancel", type: "disconnect_grace" }]
-        : undefined;
-      this.applyTimerIntents(room, joinTimerOps);
-      const cas = await this.kv.casSaveRoom({
-        code,
-        expectedVersion,
-        nextRoom: room,
-        ttlSeconds: ROOM_TTL_SECONDS,
-        nowMs: now.getTime(),
-        timerOps: joinTimerOps,
-      });
-      if (cas.status === "ok" || cas.status === "ok_index_degraded") {
-        await this.kv.setUserActiveRoom(actorUid, code, ROOM_TTL_SECONDS);
-        return this.matchEngine.projectRoomState(room);
-      }
-      if (cas.status === "not_found") {
-        throw new ApiException({
-          status: HttpStatus.NOT_FOUND,
-          code: "ROOM_NOT_FOUND",
-          message: "Room not found or has closed.",
+        const expectedVersion = room.version;
+        const existingIdx = room.slots.findIndex((s) => s?.player.uid === actorUid);
+        let cancelGrace = false;
+
+        if (existingIdx !== -1) {
+          const slot = room.slots[existingIdx]!;
+          slot.connected = true;
+          slot.disconnectedAtIso = null;
+          if (room.status === "reconnecting" && room.slots.every((s) => !s || s.connected)) {
+            room.status = "playing";
+            room.deadlineIso = room.match?.turnDeadlineIso ?? null;
+            cancelGrace = true;
+          }
+        } else {
+          // Ensure every currently seated peer is covered by the held L1 lock set.
+          const currentSeated = room.slots
+            .map((s) => s?.player.uid)
+            .filter((u): u is string => Boolean(u));
+          if (lockedSet && currentSeated.some((u) => !lockedSet.has(u))) {
+            return {
+              done: false,
+              retryWithUids: [...new Set([...currentSeated, actorUid])].sort((a, b) =>
+                a < b ? -1 : a > b ? 1 : 0,
+              ),
+            };
+          }
+
+          for (const slot of room.slots) {
+            if (slot && (await this.socialRepo.isBlockedEitherWay(actorUid, slot.player.uid))) {
+              throw new ApiException({
+                status: HttpStatus.NOT_FOUND,
+                code: "ROOM_NOT_FOUND",
+                message: "Room not found or has closed.",
+              });
+            }
+          }
+          const openIdx = room.slots.findIndex((s) => s === null);
+          if (openIdx === -1) {
+            throw new ApiException({
+              status: HttpStatus.CONFLICT,
+              code: "ROOM_FULL",
+              message: "This room is already full.",
+            });
+          }
+          const user = await this.socialRepo.findUserByUid(actorUid);
+          if (!user) {
+            throw new ApiException({
+              status: HttpStatus.NOT_FOUND,
+              code: "PLAYER_NOT_FOUND",
+              message: "Player not found.",
+            });
+          }
+          if (initialVoiceStatus === "revoked" && room.voiceStatus !== "closed") {
+            room.voiceStatus = "revoked";
+          }
+          room.slots[openIdx] = {
+            player: toSlotPlayer(user),
+            ready: false,
+            connected: true,
+            wantsRematch: false,
+            disconnectedAtIso: null,
+          };
+        }
+
+        this.bump(room, now);
+        const joinTimerOps: CasTimerOp[] | undefined = cancelGrace
+          ? [{ op: "cancel", type: "disconnect_grace" }]
+          : undefined;
+        this.applyTimerIntents(room, joinTimerOps);
+        const cas = await this.kv.casSaveRoom({
+          code,
+          expectedVersion,
+          nextRoom: room,
+          ttlSeconds: ROOM_TTL_SECONDS,
+          nowMs: now.getTime(),
+          maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
+          timerOps: joinTimerOps,
         });
+        if (cas.status === "ok" || cas.status === "ok_index_degraded") {
+          await this.kv.setUserActiveRoom(actorUid, code, ROOM_TTL_SECONDS);
+          return { done: true, dto: this.matchEngine.projectRoomState(room) };
+        }
+        if (cas.status === "not_found") {
+          throw new ApiException({
+            status: HttpStatus.NOT_FOUND,
+            code: "ROOM_NOT_FOUND",
+            message: "Room not found or has closed.",
+          });
+        }
+        if (cas.status !== "version_conflict") {
+          this.assertCasWriteSucceeded(cas);
+        }
+        return { done: false };
+      };
+
+      if (isNewSeat && this.voiceBridge) {
+        const preSeated = preRoom.slots
+          .map((s) => s?.player.uid)
+          .filter((u): u is string => Boolean(u));
+        const resultingSeatUids: string[] =
+          lockTargetUids ??
+          [...new Set([...preSeated, actorUid])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+        const lockedSet = new Set<string>(resultingSeatUids);
+        const res: { done: true; dto: RoomStateDTO } | { done: false; retryWithUids?: string[] } =
+          await this.voiceBridge.runSerializedRoomAdmission({
+            resultingSeatUids,
+            now,
+            onWrite: (initialVoiceStatus) => executeAttempt(initialVoiceStatus, lockedSet),
+          });
+        if (res.done) return res.dto;
+        if (res.retryWithUids) lockTargetUids = res.retryWithUids;
+      } else {
+        const res = await executeAttempt();
+        if (res.done) return res.dto;
       }
-      if (cas.status !== "version_conflict") {
-        this.assertCasWriteSucceeded(cas);
-      }
-      // On version_conflict: discard stale snapshot and retry against latest authoritative room.
     }
 
     throw new ApiException({
@@ -537,6 +628,7 @@ export class RoomsService {
       nextRoom: room,
       ttlSeconds: ROOM_TTL_SECONDS,
       nowMs: now.getTime(),
+      maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
       timerOps: selectTimerOps,
     });
     this.assertCasWriteSucceeded(cas);
@@ -593,6 +685,7 @@ export class RoomsService {
       nextRoom: room,
       ttlSeconds: ROOM_TTL_SECONDS,
       nowMs: now.getTime(),
+      maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
       timerOps: readyTimerOps,
     });
     this.assertCasWriteSucceeded(cas);
@@ -634,6 +727,7 @@ export class RoomsService {
       nextRoom: room,
       ttlSeconds: ROOM_TTL_SECONDS,
       nowMs: now.getTime(),
+      maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
       timerOps: startTimerOps,
     });
     if (cas.status !== "ok" && cas.status !== "ok_index_degraded") return null;
@@ -730,6 +824,7 @@ export class RoomsService {
       nextRoom: room,
       ttlSeconds: ROOM_TTL_SECONDS,
       nowMs,
+      maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
       timerOps: actionTimerOps,
       idempotency: {
         matchId: cmd.matchId,
@@ -800,6 +895,7 @@ export class RoomsService {
       nextRoom: room,
       ttlSeconds: ROOM_TTL_SECONDS,
       nowMs: now.getTime(),
+      maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
       timerOps: mmTimerOps,
     });
     if (cas.status !== "ok" && cas.status !== "ok_index_degraded") return null;
@@ -850,6 +946,7 @@ export class RoomsService {
       nextRoom: room,
       ttlSeconds: ROOM_TTL_SECONDS,
       nowMs: now.getTime(),
+      maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
       timerOps: timeoutTimerOps,
     });
     if (cas.status !== "ok" && cas.status !== "ok_index_degraded") return null;
@@ -904,6 +1001,7 @@ export class RoomsService {
         nextRoom: room,
         ttlSeconds: ROOM_TTL_SECONDS,
         nowMs: now.getTime(),
+        maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
         timerOps: rematchOps,
       });
       if (cas.status === "ok" || cas.status === "ok_index_degraded") {
@@ -987,18 +1085,44 @@ export class RoomsService {
         { op: "cancel", type: "disconnect_grace" },
       ];
       this.applyTimerIntents(room, leaveTimerOps);
+      const preLeaveSeatedUids = preLeaveSnapshot.slots
+        .map((s) => s?.player.uid)
+        .filter((u): u is string => Boolean(u));
+      const closeRoomIntent: RoomVoiceRevocationIntent | undefined = deleteRoom
+        ? {
+            intentId: randomUUID(),
+            eventId: "", // Computed atomically inside CAS_SAVE_ROOM_LUA from authoritative oldEpoch
+            eventType: "room_closed",
+            roomType: "room",
+            roomRef: code,
+            oldEpoch: 0,
+            targetEpoch: 0,
+            targetUids: preLeaveSeatedUids,
+            createdAtMs: now.getTime(),
+          }
+        : undefined;
+
       const cas = await this.kv.casSaveRoom({
         code,
         expectedVersion: readVersion,
         nextRoom: room,
         ttlSeconds: ROOM_TTL_SECONDS,
         nowMs: now.getTime(),
+        ...(deleteRoom ? {} : { maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES }),
         deleteRoom,
+        closeRoomIntent,
         clearActiveRoomUids: [actorUid],
         timerOps: leaveTimerOps,
       });
 
-      if (cas.status === "ok" || cas.status === "ok_index_degraded") {
+      if (
+        cas.status === "ok" ||
+        cas.status === "ok_index_degraded" ||
+        cas.status === "closed_with_pending_intent"
+      ) {
+        if (deleteRoom) {
+          this.voiceBridge?.notifyRoomCloseIntentCommitted();
+        }
         let endedEvents: Array<{ uid: string; event: MatchEndedEventDTO }> | undefined;
         if (shouldFinalize) {
           endedEvents = await this.finalizeRoomMatch(preLeaveSnapshot, now);
@@ -1053,6 +1177,7 @@ export class RoomsService {
         nextRoom: room,
         ttlSeconds: ROOM_TTL_SECONDS,
         nowMs: now.getTime(),
+        maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
         timerOps: graceOps,
       });
       if (cas.status === "ok" || cas.status === "ok_index_degraded") {
@@ -1096,6 +1221,7 @@ export class RoomsService {
       nextRoom: room,
       ttlSeconds: ROOM_TTL_SECONDS,
       nowMs: now.getTime(),
+      maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
       timerOps: expireOps,
     });
     if (cas.status !== "ok" && cas.status !== "ok_index_degraded") return null;

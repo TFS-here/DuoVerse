@@ -7,6 +7,10 @@ import {
   txIsBlockedEitherWay,
   txSuppressPendingOutboxForPair,
 } from "../common/pair-locks";
+import {
+  txCreateBlockVoiceRevocations,
+  txCreateDuoRevocationEvent,
+} from "../common/voice-revocation-tx";
 import { PrismaService } from "../database/prisma.service";
 import { encodeCursor, type KeysetCursor, orderUidPair } from "./social.constants";
 import type {
@@ -196,6 +200,15 @@ export class PrismaSocialRepository implements SocialRepository {
     const activeDuo = await tx.duoRelationship.findFirst({
       where: { userLowUid: low, userHighUid: high, active: true },
     });
+    // Authoritative M13 Section 4 Op #6:
+    // Insert `all_active` parent FIRST (`expansion_complete = false`), and if an active Duo exists,
+    // lock `duo_relationships FOR UPDATE`, bump `voice_epoch` once, and insert parent-linked Duo child.
+    await txCreateBlockVoiceRevocations(tx, {
+      uidA: blockerUid,
+      uidB: blockedUid,
+      activeDuoId: activeDuo?.id ?? null,
+      now,
+    });
     if (activeDuo) {
       await tx.duoRelationship.update({
         where: { id: activeDuo.id },
@@ -305,6 +318,12 @@ export class PrismaSocialRepository implements SocialRepository {
         where: { userLowUid: low, userHighUid: high, active: true },
       });
       if (activeDuo) {
+        await txCreateDuoRevocationEvent(tx, {
+          duoId: activeDuo.id,
+          eventType: "duo_ended",
+          targetUids: [low, high],
+          now,
+        });
         await tx.duoRelationship.update({
           where: { id: activeDuo.id },
           data: { active: false, endedAt: now, endedByUid: actorUid },
@@ -701,6 +720,12 @@ export class PrismaSocialRepository implements SocialRepository {
       });
       if (!currentSlot) return false;
 
+      await txCreateDuoRevocationEvent(tx, {
+        duoId: currentSlot.duo.id,
+        eventType: "duo_ended",
+        targetUids: [currentSlot.duo.userLowUid, currentSlot.duo.userHighUid],
+        now,
+      });
       await tx.duoRelationship.update({
         where: { id: currentSlot.duo.id },
         data: { active: false, endedAt: now, endedByUid: actorUid },

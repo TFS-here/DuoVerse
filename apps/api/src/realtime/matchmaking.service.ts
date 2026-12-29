@@ -80,12 +80,32 @@ export class MatchmakingService {
             continue;
           }
 
-          const room = await this.roomsService.createMatchedRoom(
-            actorUid,
-            res.opponentUid,
-            gameId,
-            now,
-          );
+          let room: ServerRoomRecord;
+          try {
+            room = await this.roomsService.createMatchedRoom(
+              actorUid,
+              res.opponentUid,
+              gameId,
+              now,
+            );
+          } catch (err) {
+            if (
+              err instanceof ApiException &&
+              (err.code === "ACCOUNT_SUSPENDED" ||
+                err.code === "REVOCATION_IN_PROGRESS" ||
+                err.code === "ROOM_NOT_FOUND")
+            ) {
+              // Preserve the unaffected waiting opponent's original queue timestamp on admission rejection.
+              excludeUids.push(res.opponentUid);
+              deferredRequeues.push({
+                uid: res.opponentUid,
+                ticketId: res.opponentTicketId ?? randomUUID(),
+                enqueuedAtMs: res.opponentEnqueuedAtMs ?? now.getTime(),
+              });
+              continue;
+            }
+            throw err;
+          }
           const p1 = room.slots[0]!.player;
           const p2 = room.slots[1]!.player;
           const matchedAtIso = now.toISOString();

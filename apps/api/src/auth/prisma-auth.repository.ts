@@ -1,6 +1,8 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { AvatarConfigDTO } from "@duoverse/contracts";
+import { lockUidList } from "../common/pair-locks";
+import { txCreateAllActiveParent } from "../common/voice-revocation-tx";
 import { PrismaService } from "../database/prisma.service";
 import type {
   AuditEventInput,
@@ -164,18 +166,49 @@ export class PrismaAuthRepository implements AuthRepository {
   }
 
   async revokeSessionById(sessionId: string, now: Date): Promise<void> {
-    await this.prisma.session.updateMany({
-      where: { id: sessionId, revokedAt: null },
-      data: { revokedAt: now },
+    await this.prisma.$transaction(async (tx) => {
+      const session = await tx.session.findUnique({
+        where: { id: sessionId },
+        select: { id: true, revokedAt: true, user: { select: { uid: true } } },
+      });
+      if (!session || session.revokedAt !== null) return;
+      await lockUidList(tx, [session.user.uid]);
+      const claimed = await tx.session.updateMany({
+        where: { id: sessionId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      if (claimed.count === 1) {
+        await txCreateAllActiveParent(tx, {
+          eventType: "session_revoked",
+          targetUid: session.user.uid,
+          now,
+        });
+      }
     });
   }
 
   async revokeAllUserSessions(userId: string, now: Date): Promise<number> {
-    const res = await this.prisma.session.updateMany({
-      where: { userId, revokedAt: null },
-      data: { revokedAt: now },
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { uid: true },
+      });
+      if (user) {
+        await lockUidList(tx, [user.uid]);
+      }
+      const res = await tx.session.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      if (user && res.count > 0) {
+        await txCreateAllActiveParent(tx, {
+          eventType: "session_revoked",
+          targetUid: user.uid,
+          now,
+        });
+      }
+      return res.count;
     });
-    return res.count;
   }
 
   async setSessionReauthUntil(sessionId: string, until: Date): Promise<void> {
@@ -238,6 +271,13 @@ export class PrismaAuthRepository implements AuthRepository {
       });
       if (claimed.count !== 1) return null;
 
+      const user = await tx.user.findUnique({
+        where: { id: token.userId },
+        select: { uid: true },
+      });
+      if (user) {
+        await lockUidList(tx, [user.uid]);
+      }
       await tx.credential.update({
         where: { userId: token.userId },
         data: {
@@ -250,6 +290,13 @@ export class PrismaAuthRepository implements AuthRepository {
         where: { userId: token.userId, revokedAt: null },
         data: { revokedAt: input.now },
       });
+      if (user) {
+        await txCreateAllActiveParent(tx, {
+          eventType: "session_revoked",
+          targetUid: user.uid,
+          now: input.now,
+        });
+      }
       return token.userId;
     });
   }

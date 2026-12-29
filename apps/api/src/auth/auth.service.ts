@@ -1,4 +1,4 @@
-import { HttpStatus, Inject, Injectable } from "@nestjs/common";
+import { HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import type {
   AuthSessionResponseDTO,
   CurrentPlayerDTO,
@@ -7,6 +7,7 @@ import type {
   ResetPasswordRequestDTO,
 } from "@duoverse/contracts";
 import { ApiException } from "../common/api-exception";
+import { VoiceRealtimeBridgeService } from "../common/voice-realtime-bridge.service";
 import {
   AUTH_RATE_LIMITS,
   AUTH_REPOSITORY,
@@ -84,6 +85,7 @@ export class AuthService {
     @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender,
     @Inject(SESSION_REVOCATION_PUBLISHER)
     private readonly revocationPublisher: SessionRevocationPublisher,
+    @Optional() private readonly voiceBridge?: VoiceRealtimeBridgeService,
   ) {}
 
   private async enforceRateLimit(
@@ -331,6 +333,7 @@ export class AuthService {
       sessionId: auth.session.id,
       reason: "logout",
     });
+    this.voiceBridge?.notifyRevocationCommitted();
   }
 
   async logoutAll(auth: AuthContext, meta: RequestMeta): Promise<{ revokedCount: number }> {
@@ -349,6 +352,7 @@ export class AuthService {
       uid: auth.user.uid,
       reason: "logout",
     });
+    this.voiceBridge?.notifyRevocationCommitted();
     return { revokedCount };
   }
 
@@ -511,6 +515,7 @@ export class AuthService {
         uid: user.uid,
         reason: "password_reset",
       });
+      this.voiceBridge?.notifyRevocationCommitted();
     }
 
     return { ok: true };
