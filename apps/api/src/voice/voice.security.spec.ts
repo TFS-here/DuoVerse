@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { Module } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import cookieParser from "cookie-parser";
 import {
   buildLiveKitRoomName,
   parseVoicePartyId,
@@ -8,9 +12,12 @@ import {
 } from "@duoverse/contracts";
 import { WebhookReceiver } from "livekit-server-sdk";
 import { AccessToken } from "livekit-server-sdk";
+import { AUTH_REPOSITORY } from "../auth/auth.constants";
 import type { AuthContext, RateLimiter } from "../auth/auth.types";
 import { ApiException } from "../common/api-exception";
+import { applyBoundedJsonBodyParser } from "../common/body-limit.middleware";
 import { VoiceRealtimeBridgeService } from "../common/voice-realtime-bridge.service";
+import { APP_ENV } from "../config/config.module";
 import type { AppEnv } from "../config/env.schema";
 import { MatchEngineService } from "../realtime/match-engine.service";
 import { MatchmakingService } from "../realtime/matchmaking.service";
@@ -33,6 +40,7 @@ import {
   buildVoiceRevocationEventId,
   computeVoiceRevocationBackoffMs,
 } from "./voice.constants";
+import { VoiceController } from "./voice.controller";
 import { VoiceService } from "./voice.service";
 import type { LiveKitClientPort, VoiceRevocationOutboxRecord } from "./voice.types";
 
@@ -593,4 +601,97 @@ test("MatchmakingService requeues unaffected opponent with original enqueuedAtMs
   const res = await mm.joinQueue("DV-A111-2345", "tic-tac-toe");
   assert.equal(res.status, "queued");
   assert.deepEqual(requeued, [{ uid: "DV-B222-2345", enqueuedAtMs: 123_456_789 }]);
+});
+
+test("VoiceController mounts exact /api/v1 routes under global prefix without /api/v1/api/v1 duplication", async () => {
+  const voiceServiceStub = {
+    mintVoiceToken: async () => ({ ok: true }),
+    handleWebhook: async () => ({ ok: true, action: "ignored" as const }),
+    replayRevocation: async () => ({ ok: true }),
+  };
+
+  @Module({
+    controllers: [VoiceController],
+    providers: [
+      { provide: VoiceService, useValue: voiceServiceStub },
+      { provide: APP_ENV, useValue: makeTestEnv() },
+      {
+        provide: AUTH_REPOSITORY,
+        useValue: { findActiveSessionByTokenHash: async () => null },
+      },
+    ],
+  })
+  class VoiceRouteTestModule {}
+
+  const app = await NestFactory.create<NestExpressApplication>(VoiceRouteTestModule, {
+    logger: false,
+    bodyParser: false,
+  });
+  applyBoundedJsonBodyParser(app);
+  app.setGlobalPrefix("api/v1");
+  app.use(cookieParser());
+  await app.listen(0, "127.0.0.1");
+
+  try {
+    // 1. Inspect registered Express routes directly (Express 5 `router.stack` / Express 4 `_router.stack`).
+    const instance = app.getHttpAdapter().getInstance() as {
+      router?: { stack?: Array<{ route?: { path?: string; methods?: Record<string, boolean> } }> };
+      _router?: { stack?: Array<{ route?: { path?: string; methods?: Record<string, boolean> } }> };
+    };
+    const stack = instance.router?.stack ?? instance._router?.stack ?? [];
+    const postRoutes = stack
+      .filter((layer) => layer.route?.path && layer.route.methods?.post)
+      .map((layer) => layer.route!.path!);
+
+    assert.equal(postRoutes.includes("/api/v1/parties/:partyId/voice-token"), true);
+    assert.equal(postRoutes.includes("/api/v1/voice/webhook"), true);
+    assert.equal(postRoutes.includes("/api/v1/admin/voice-revocations/:eventId/replay"), true);
+    assert.equal(
+      postRoutes.some((p) => p.includes("/api/v1/api/v1")),
+      false,
+      `Found duplicated prefix in registered routes: ${postRoutes.join(", ")}`,
+    );
+
+    // 2. Verify live HTTP dispatch under `app.setGlobalPrefix("api/v1")`.
+    const addr = app.getHttpServer().address() as { port: number };
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    const mintRes = await fetch(`${base}/api/v1/parties/K7QM4X/voice-token`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(mintRes.status, 403);
+
+    const webhookRes = await fetch(`${base}/api/v1/voice/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/webhook+json" },
+      body: JSON.stringify({ event: "room_started" }),
+    });
+    assert.equal(webhookRes.status, 200);
+    assert.deepEqual(await webhookRes.json(), { ok: true, action: "ignored" });
+
+    const replayRes = await fetch(`${base}/api/v1/admin/voice-revocations/evt-1/replay`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(replayRes.status, 403);
+
+    // 3. Verify none of the duplicated /api/v1/api/v1 routes are mounted.
+    for (const dupPath of [
+      "/api/v1/api/v1/parties/K7QM4X/voice-token",
+      "/api/v1/api/v1/voice/webhook",
+      "/api/v1/api/v1/admin/voice-revocations/evt-1/replay",
+    ]) {
+      const dupRes = await fetch(`${base}${dupPath}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      assert.equal(dupRes.status, 404, `Expected 404 for duplicated route ${dupPath}`);
+    }
+  } finally {
+    await app.close();
+  }
 });

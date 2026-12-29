@@ -28,7 +28,7 @@ interface RawBodyRequest extends RequestWithId {
   rawBody?: Buffer;
 }
 
-@Controller("api/v1")
+@Controller()
 export class VoiceController {
   constructor(private readonly voiceService: VoiceService) {}
 
