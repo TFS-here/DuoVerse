@@ -21,6 +21,9 @@ async function bootstrap(): Promise<void> {
   const env = app.get<AppEnv>(APP_ENV);
   const logger = app.get(StructuredLoggerService);
 
+  // Trust the single loopback reverse proxy hop (Caddy) so req.ip reflects the forwarded visitor IP.
+  app.set("trust proxy", 1);
+
   applyBoundedJsonBodyParser(app);
 
   app.setGlobalPrefix("api/v1");
