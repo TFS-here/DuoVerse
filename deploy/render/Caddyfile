@@ -1,0 +1,31 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		# Keep X-Forwarded-* sent by Render's own proxy
+		trusted_proxies static private_ranges
+	}
+}
+
+:{$PORT} {
+	@admin path /api/v1/admin /api/v1/admin/*
+	handle @admin {
+		respond 404
+	}
+
+	@api path /api/v1/* /socket.io/*
+	handle @api {
+		header >Cache-Control "no-store"
+		reverse_proxy 127.0.0.1:4000 {
+			# Render sits behind Cloudflare, which sets this to the visitor IP
+			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+		}
+	}
+
+	handle {
+		reverse_proxy {$VERCEL_ORIGIN} {
+			header_up Host {upstream_hostport}
+		}
+	}
+}

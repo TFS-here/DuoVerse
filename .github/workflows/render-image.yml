@@ -1,0 +1,57 @@
+# .github/workflows/render-image.yml
+# Builds the Render image and boots it against a throwaway Postgres. No real secrets.
+name: render-image
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: duoverse
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -f deploy/render/Dockerfile -t duoverse-render .
+
+      - name: Boot container
+        # Dummy values only. Verified against apps/api/src/config/env.schema.ts.
+        run: |
+          docker run -d --name app --network host --memory 512m --memory-swap 512m \
+            -e PORT=10000 \
+            -e DATABASE_URL=postgresql://postgres:ci@127.0.0.1:5432/duoverse \
+            -e VERCEL_ORIGIN=https://example.com \
+            -e ALLOWED_ORIGINS=https://ci.example.test \
+            -e SESSION_SECRET=ci-only-not-a-secret-0123456789abcdef \
+            -e EMAIL_PROVIDER=resend \
+            -e EMAIL_API_KEY=unused-ci \
+            -e "EMAIL_FROM=DuoVerse <noreply@example.test>" \
+            -e LIVEKIT_URL=wss://ci.example.test \
+            -e LIVEKIT_API_KEY=ci-key \
+            -e LIVEKIT_API_SECRET=ci-secret-0123456789abcdef0123456789 \
+            duoverse-render
+
+      - name: Wait for readiness through Caddy
+        run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:10000/api/v1/health/ready && exit 0
+            sleep 3
+          done
+          exit 1
+
+      - name: Container logs
+        if: always()
+        run: docker logs app
