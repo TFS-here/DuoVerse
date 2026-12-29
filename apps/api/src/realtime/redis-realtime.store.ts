@@ -15,15 +15,21 @@ import type {
   CasSaveRoomInput,
   CasSaveRoomResult,
   CasTimerOp,
+  ClearRevocationIntentResult,
   ControlDisconnectEvent,
   CreateRoomResult,
   DistributedTimerJob,
   DistributedTimerType,
+  FinalizeVoiceIssuanceResult,
   QueueEnqueueResult,
   RealtimeKvStore,
+  ReserveVoiceIssuanceResult,
+  RevokeRoomVoiceOnlyResult,
   RoomInviteRecord,
   RoomInviteRepository,
+  RoomVoiceRevocationIntent,
   ServerRoomRecord,
+  VoiceRevocationEventType,
 } from "./realtime.types";
 
 /**
@@ -171,6 +177,7 @@ const CAS_SAVE_ROOM_LUA =
   `
 local roomKey = KEYS[1]
 local dueZset = KEYS[2]
+local pendingSetKey = KEYS[3]
 local expectedVersion = tonumber(ARGV[1])
 local nextRoomJson = ARGV[2]
 local roomTtlSeconds = tonumber(ARGV[3])
@@ -183,24 +190,31 @@ local nowMs = tonumber(ARGV[9]) or 0
 local roomCode = ARGV[10]
 local timerOpsJson = ARGV[11]
 local clearCount = tonumber(ARGV[12]) or 0
+local closeIntentJson = ARGV[13] or ""
 
 -- 1. Pre-write validations (ZERO writes happen if any check fails)
 if not expectedVersion or not roomTtlSeconds or roomTtlSeconds <= 0 or not maxBytes or maxBytes <= 0 then
   return {"invalid_input"}
 end
-if not deleteRoom and #nextRoomJson > maxBytes then
-  return {"record_too_large"}
-end
 if not key_type_is(roomKey, "string") then
   return {"wrong_type"}
 end
-local nextOk = pcall(cjson.decode, nextRoomJson)
-if not nextOk then
+local nextOk, nextRoom = pcall(cjson.decode, nextRoomJson)
+if not nextOk or type(nextRoom) ~= "table" then
   return {"invalid_input"}
 end
 local opsOk, ops = validate_timer_ops_json(timerOpsJson)
 if not opsOk then
   return {"invalid_input"}
+end
+
+local closeIntent = nil
+if string.len(closeIntentJson) > 0 then
+  local ciOk, ci = pcall(cjson.decode, closeIntentJson)
+  if not ciOk or type(ci) ~= "table" then
+    return {"invalid_input"}
+  end
+  closeIntent = ci
 end
 
 -- 2. Read & validate current authoritative room record
@@ -228,17 +242,91 @@ if tonumber(current.version) ~= expectedVersion then
   return {"version_conflict", rawCurrent}
 end
 
--- 4. SINGLE authoritative write: commits room state + version + timerIntents + idempotencyRecords together!
-if deleteRoom then
-  redis.call("DEL", roomKey)
-else
-  redis.call("SET", roomKey, nextRoomJson, "EX", math.floor(roomTtlSeconds))
+-- 4. Preserve authoritative embedded voice metadata across ALL gameplay CAS writes!
+local curEpoch = tonumber(current.voiceEpoch) or 1
+local curVoiceStatus = current.voiceStatus or "open"
+local curIntent = current.voiceRevocationIntent
+if curIntent == cjson.null then curIntent = nil end
+local curNeedsClose = current.needsCloseRevocation == true
+local curReservations = nil
+if type(current.voiceIssuanceReservations) == "table" then
+  local pruned = {}
+  local hasAny = false
+  for k, v in pairs(current.voiceIssuanceReservations) do
+    if type(v) == "table" and tonumber(v.expiresAtMs or 0) > nowMs then
+      pruned[k] = v
+      hasAny = true
+    end
+  end
+  if hasAny then curReservations = pruned end
 end
 
--- 5. Derived index updates (cannot lose authoritative state or idempotency on OOM/WRONGTYPE)
+local pendingBlockIntentId = nil
+local pendingBlockEventId = nil
+local persistNoExpiry = false
+local addPendingHint = false
+
+if closeIntent ~= nil then
+  -- M13.5 safe room close: NEVER blindly DEL dv:room:<code> before revocation bridges to PostgreSQL.
+  nextRoom.status = "closed"
+  nextRoom.voiceStatus = "closed"
+  nextRoom.voiceIssuanceReservations = curReservations
+  persistNoExpiry = true
+  addPendingHint = true
+  if curIntent ~= nil then
+    if curIntent.eventType == "room_closed" then
+      nextRoom.voiceEpoch = curEpoch
+      nextRoom.voiceRevocationIntent = curIntent
+      nextRoom.needsCloseRevocation = false
+    else
+      -- Preserve blocking intent untouched; defer room_closed until blocking intent clears!
+      nextRoom.voiceEpoch = curEpoch
+      nextRoom.voiceRevocationIntent = curIntent
+      nextRoom.needsCloseRevocation = true
+      pendingBlockIntentId = tostring(curIntent.intentId or "")
+      pendingBlockEventId = tostring(curIntent.eventId or "")
+    end
+  else
+    local nextEpoch = curEpoch + 1
+    closeIntent.oldEpoch = curEpoch
+    closeIntent.targetEpoch = nextEpoch
+    closeIntent.eventId = "voice-revoke:room_closed:room:" .. roomCode .. ":e" .. tostring(curEpoch)
+    nextRoom.voiceEpoch = nextEpoch
+    nextRoom.voiceRevocationIntent = closeIntent
+    nextRoom.needsCloseRevocation = false
+  end
+else
+  nextRoom.voiceEpoch = curEpoch
+  nextRoom.voiceStatus = curVoiceStatus
+  nextRoom.voiceIssuanceReservations = curReservations
+  nextRoom.voiceRevocationIntent = curIntent
+  nextRoom.needsCloseRevocation = curNeedsClose
+  if curIntent ~= nil or curNeedsClose then
+    persistNoExpiry = true
+  end
+end
+
+local encodedNext = cjson.encode(nextRoom)
+if not (deleteRoom and closeIntent == nil) and #encodedNext > maxBytes then
+  return {"record_too_large"}
+end
+
+-- 5. SINGLE authoritative write: commits room state + version + timerIntents + idempotency + voice metadata!
+if deleteRoom and closeIntent == nil then
+  redis.call("DEL", roomKey)
+elseif persistNoExpiry then
+  redis.call("SET", roomKey, encodedNext)
+else
+  redis.call("SET", roomKey, encodedNext, "EX", math.floor(roomTtlSeconds))
+end
+
+-- 6. Derived index updates (cannot lose authoritative state on OOM/WRONGTYPE)
+if addPendingHint then
+  pcall(function() redis.call("SADD", pendingSetKey, roomCode) end)
+end
 local idxOk, idxErr = sync_timer_index(dueZset, roomCode, ops)
 
-local baseIdx = 13
+local baseIdx = 14
 for i = 0, clearCount - 1 do
   local userRoomKey = ARGV[baseIdx + i]
   if userRoomKey then
@@ -246,10 +334,371 @@ for i = 0, clearCount - 1 do
   end
 end
 
+if pendingBlockIntentId ~= nil then
+  return {"closed_with_pending_intent", pendingBlockIntentId, pendingBlockEventId or ""}
+end
 if not idxOk then
   return {"ok_index_degraded", idxErr or "INDEX_DEGRADED"}
 end
 return {"ok"}
+`;
+
+const RESERVE_VOICE_ISSUANCE_LUA = `
+local roomKey = KEYS[1]
+local actorUid = ARGV[1]
+local reservationId = ARGV[2]
+local expectedEpoch = tonumber(ARGV[3]) or 0
+local nowMs = tonumber(ARGV[4]) or 0
+local ttlMs = tonumber(ARGV[5]) or 10000
+local maxReservations = tonumber(ARGV[6]) or 8
+local maxBytes = tonumber(ARGV[7]) or 65536
+
+if string.len(actorUid) == 0 or string.len(reservationId) == 0 or ttlMs <= 0 or maxReservations <= 0 then
+  return {"invalid_input"}
+end
+local raw = redis.call("GET", roomKey)
+if not raw then return {"not_found"} end
+local ok, room = pcall(cjson.decode, raw)
+if not ok or type(room) ~= "table" then return {"invalid_input"} end
+
+-- (a) Seated member check
+local seatedUids = {}
+local isSeated = false
+if type(room.slots) == "table" then
+  for i = 1, 2 do
+    local s = room.slots[i]
+    if type(s) == "table" and type(s.player) == "table" and type(s.player.uid) == "string" then
+      table.insert(seatedUids, s.player.uid)
+      if s.player.uid == actorUid then isSeated = true end
+    end
+  end
+end
+if not isSeated then return {"voice_forbidden"} end
+
+-- (b) Eligible room status AND voiceStatus == "open"
+local st = room.status
+local eligibleStatus = st == "waiting" or st == "countdown" or st == "playing" or st == "reconnecting" or st == "result"
+if not eligibleStatus then return {"room_not_eligible"} end
+local vst = room.voiceStatus or "open"
+if vst ~= "open" then return {"voice_revoked"} end
+
+-- (c) Zero unresolved revocation intent or pending close revocation
+local intent = room.voiceRevocationIntent
+if intent ~= nil and intent ~= cjson.null then return {"voice_revocation_pending"} end
+if room.needsCloseRevocation == true then return {"voice_revocation_pending"} end
+
+-- (d) Current epoch match
+local curEpoch = tonumber(room.voiceEpoch) or 1
+if expectedEpoch > 0 and curEpoch ~= expectedEpoch then
+  return {"version_conflict", tostring(curEpoch)}
+end
+
+-- (e) Prune expired reservations before checking capacity
+local pruned = {}
+local activeCount = 0
+if type(room.voiceIssuanceReservations) == "table" then
+  for k, v in pairs(room.voiceIssuanceReservations) do
+    if type(v) == "table" and tonumber(v.expiresAtMs or 0) > nowMs then
+      pruned[k] = v
+      activeCount = activeCount + 1
+    end
+  end
+end
+
+-- (f) Reservation capacity (< 8)
+if pruned[reservationId] == nil and activeCount >= maxReservations then
+  return {"reservation_limit"}
+end
+
+local expiresAtMs = nowMs + ttlMs
+pruned[reservationId] = { uid = actorUid, epoch = curEpoch, expiresAtMs = expiresAtMs }
+room.voiceEpoch = curEpoch
+room.voiceStatus = vst
+room.voiceIssuanceReservations = pruned
+
+local encoded = cjson.encode(room)
+if #encoded > maxBytes then return {"record_too_large"} end
+redis.call("SET", roomKey, encoded, "KEEPTTL")
+return {"reserved", tostring(curEpoch), tostring(expiresAtMs), cjson.encode(seatedUids)}
+`;
+
+const FINALIZE_VOICE_ISSUANCE_LUA = `
+local roomKey = KEYS[1]
+local reservationId = ARGV[1]
+local expectedEpoch = tonumber(ARGV[2]) or 0
+local nowMs = tonumber(ARGV[3]) or 0
+
+if string.len(reservationId) == 0 or expectedEpoch <= 0 then
+  return {"invalid_input"}
+end
+local raw = redis.call("GET", roomKey)
+if not raw then return {"not_found"} end
+local ok, room = pcall(cjson.decode, raw)
+if not ok or type(room) ~= "table" then return {"invalid_input"} end
+
+if room.status == "closed" then return {"stale_or_revoked"} end
+if (room.voiceStatus or "open") ~= "open" then return {"stale_or_revoked"} end
+if room.voiceRevocationIntent ~= nil and room.voiceRevocationIntent ~= cjson.null then
+  return {"stale_or_revoked"}
+end
+if room.needsCloseRevocation == true then return {"stale_or_revoked"} end
+local curEpoch = tonumber(room.voiceEpoch) or 1
+if curEpoch ~= expectedEpoch then
+  return {"version_conflict", tostring(curEpoch)}
+end
+if type(room.voiceIssuanceReservations) ~= "table" then
+  return {"stale_or_revoked"}
+end
+local entry = room.voiceIssuanceReservations[reservationId]
+if type(entry) ~= "table" or tonumber(entry.expiresAtMs or 0) <= nowMs then
+  return {"stale_or_revoked"}
+end
+
+local nextRes = {}
+local hasAny = false
+for k, v in pairs(room.voiceIssuanceReservations) do
+  if k ~= reservationId and type(v) == "table" and tonumber(v.expiresAtMs or 0) > nowMs then
+    nextRes[k] = v
+    hasAny = true
+  end
+end
+if hasAny then
+  room.voiceIssuanceReservations = nextRes
+else
+  room.voiceIssuanceReservations = nil
+end
+
+local seatedUids = {}
+if type(room.slots) == "table" then
+  for i = 1, 2 do
+    local s = room.slots[i]
+    if type(s) == "table" and type(s.player) == "table" and type(s.player.uid) == "string" then
+      table.insert(seatedUids, s.player.uid)
+    end
+  end
+end
+
+redis.call("SET", roomKey, cjson.encode(room), "KEEPTTL")
+return {"committed", tostring(curEpoch), cjson.encode(seatedUids)}
+`;
+
+const CANCEL_VOICE_RESERVATION_LUA = `
+local roomKey = KEYS[1]
+local reservationId = ARGV[1]
+if string.len(reservationId) == 0 then return {"noop"} end
+local raw = redis.call("GET", roomKey)
+if not raw then return {"not_found"} end
+local ok, room = pcall(cjson.decode, raw)
+if not ok or type(room) ~= "table" or type(room.voiceIssuanceReservations) ~= "table" then
+  return {"noop"}
+end
+if room.voiceIssuanceReservations[reservationId] == nil then
+  return {"noop"}
+end
+local nextRes = {}
+local hasAny = false
+for k, v in pairs(room.voiceIssuanceReservations) do
+  if k ~= reservationId then
+    nextRes[k] = v
+    hasAny = true
+  end
+end
+if hasAny then
+  room.voiceIssuanceReservations = nextRes
+else
+  room.voiceIssuanceReservations = nil
+end
+redis.call("SET", roomKey, cjson.encode(room), "KEEPTTL")
+return {"cancelled"}
+`;
+
+const REVOKE_ROOM_VOICE_ONLY_LUA = `
+local roomKey = KEYS[1]
+local pendingSetKey = KEYS[2]
+local roomCode = ARGV[1]
+local intentId = ARGV[2]
+local eventType = ARGV[3]
+local parentEventId = ARGV[4] or ""
+local targetUidsJson = ARGV[5]
+local nowMs = tonumber(ARGV[6]) or 0
+local maxBytes = tonumber(ARGV[7]) or 65536
+
+local tOk, targetUids = pcall(cjson.decode, targetUidsJson)
+if not tOk or type(targetUids) ~= "table" or #targetUids == 0 then
+  return {"invalid_input"}
+end
+if string.len(intentId) == 0 or string.len(eventType) == 0 then
+  return {"invalid_input"}
+end
+
+local raw = redis.call("GET", roomKey)
+if not raw then return {"not_found"} end
+local ok, room = pcall(cjson.decode, raw)
+if not ok or type(room) ~= "table" then return {"invalid_input"} end
+
+-- Verify every target UID is seated in slots[1..2]
+local seated = {}
+local allSeated = {}
+if type(room.slots) == "table" then
+  for i = 1, 2 do
+    local s = room.slots[i]
+    if type(s) == "table" and type(s.player) == "table" and type(s.player.uid) == "string" then
+      seated[s.player.uid] = true
+      table.insert(allSeated, s.player.uid)
+    end
+  end
+end
+for _, u in ipairs(targetUids) do
+  if not seated[u] then return {"seat_mismatch"} end
+end
+
+local function same_string_set(a, b)
+  if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then return false end
+  local m = {}
+  for _, v in ipairs(a) do m[v] = true end
+  for _, v in ipairs(b) do if not m[v] then return false end end
+  return true
+end
+
+local existingIntent = room.voiceRevocationIntent
+if existingIntent ~= nil and existingIntent ~= cjson.null then
+  local existingParent = tostring(existingIntent.parentEventId or "")
+  local sameParent = existingParent == parentEventId
+  if existingIntent.eventType == eventType and sameParent and (string.len(parentEventId) > 0 or same_string_set(existingIntent.targetUids, targetUids)) then
+    -- Ensure non-expiring TTL in case of crash before PERSIST.
+    redis.call("PERSIST", roomKey)
+    pcall(function() redis.call("SADD", pendingSetKey, roomCode) end)
+    return {"ok", "1", cjson.encode(existingIntent)}
+  end
+  return {"intent_conflict", tostring(existingIntent.intentId or ""), tostring(existingIntent.eventId or "")}
+end
+
+local oldEpoch = tonumber(room.voiceEpoch) or 1
+local targetEpoch = oldEpoch + 1
+room.voiceEpoch = targetEpoch
+room.version = (tonumber(room.version) or 1) + 1
+-- Leave room.status, room.match, room.deadlineIso, room.timerIntents untouched!
+if room.voiceStatus ~= "closed" then
+  if eventType == "session_revoked" then
+    room.voiceStatus = room.voiceStatus or "open"
+  else
+    room.voiceStatus = "revoked"
+  end
+end
+
+-- Prune expired reservations, preserve unexpired ones
+if type(room.voiceIssuanceReservations) == "table" then
+  local pruned = {}
+  local hasAny = false
+  for k, v in pairs(room.voiceIssuanceReservations) do
+    if type(v) == "table" and tonumber(v.expiresAtMs or 0) > nowMs then
+      pruned[k] = v
+      hasAny = true
+    end
+  end
+  if hasAny then room.voiceIssuanceReservations = pruned else room.voiceIssuanceReservations = nil end
+end
+
+local intentTargetUids = allSeated
+if #intentTargetUids == 0 then intentTargetUids = targetUids end
+local intent = {
+  intentId = intentId,
+  eventId = "voice-revoke:" .. eventType .. ":room:" .. roomCode .. ":e" .. tostring(oldEpoch),
+  eventType = eventType,
+  roomType = "room",
+  roomRef = roomCode,
+  oldEpoch = oldEpoch,
+  targetEpoch = targetEpoch,
+  targetUids = intentTargetUids,
+  createdAtMs = nowMs,
+}
+if string.len(parentEventId) > 0 then
+  intent.parentEventId = parentEventId
+end
+room.voiceRevocationIntent = intent
+
+local encoded = cjson.encode(room)
+if #encoded > maxBytes then return {"record_too_large"} end
+-- Single authoritative SET with NO EX/PX TTL (verified TTL === -1).
+redis.call("SET", roomKey, encoded)
+pcall(function() redis.call("SADD", pendingSetKey, roomCode) end)
+return {"ok", "0", cjson.encode(intent)}
+`;
+
+const CLEAR_REVOCATION_INTENT_LUA = `
+local roomKey = KEYS[1]
+local pendingSetKey = KEYS[2]
+local roomCode = ARGV[1]
+local expectedIntentId = ARGV[2]
+local followupIntentId = ARGV[3]
+local nowMs = tonumber(ARGV[4]) or 0
+local restoreTtlSeconds = tonumber(ARGV[5]) or 7200
+
+if string.len(expectedIntentId) == 0 or restoreTtlSeconds <= 0 then
+  return {"invalid_input"}
+end
+local raw = redis.call("GET", roomKey)
+if not raw then return {"not_found"} end
+local ok, room = pcall(cjson.decode, raw)
+if not ok or type(room) ~= "table" then return {"invalid_input"} end
+
+local cur = room.voiceRevocationIntent
+if cur == nil or cur == cjson.null or tostring(cur.intentId or "") ~= expectedIntentId then
+  return {"noop_mismatch"}
+end
+
+if room.needsCloseRevocation == true then
+  local oldEpoch = tonumber(room.voiceEpoch) or 1
+  local targetEpoch = oldEpoch + 1
+  local targetUids = cur.targetUids or {}
+  if type(room.slots) == "table" then
+    local seated = {}
+    for i = 1, 2 do
+      local s = room.slots[i]
+      if type(s) == "table" and type(s.player) == "table" and type(s.player.uid) == "string" then
+        table.insert(seated, s.player.uid)
+      end
+    end
+    if #seated > 0 then targetUids = seated end
+  end
+  local followup = {
+    intentId = followupIntentId,
+    eventId = "voice-revoke:room_closed:room:" .. roomCode .. ":e" .. tostring(oldEpoch),
+    eventType = "room_closed",
+    roomType = "room",
+    roomRef = roomCode,
+    oldEpoch = oldEpoch,
+    targetEpoch = targetEpoch,
+    targetUids = targetUids,
+    createdAtMs = nowMs,
+  }
+  room.voiceEpoch = targetEpoch
+  room.voiceStatus = "closed"
+  room.status = "closed"
+  room.needsCloseRevocation = false
+  room.voiceRevocationIntent = followup
+  redis.call("SET", roomKey, cjson.encode(room))
+  pcall(function() redis.call("SADD", pendingSetKey, roomCode) end)
+  return {"followup_intent_promoted", cjson.encode(followup)}
+end
+
+room.voiceRevocationIntent = nil
+redis.call("SET", roomKey, cjson.encode(room), "EX", math.floor(restoreTtlSeconds))
+pcall(function() redis.call("SREM", pendingSetKey, roomCode) end)
+return {"cleared", tostring(math.floor(restoreTtlSeconds))}
+`;
+
+const SET_MAX_LUA = `
+local cur = tonumber(redis.call("GET", KEYS[1]) or "0") or 0
+local nextVal = tonumber(ARGV[1])
+if not nextVal or nextVal < 0 then
+  return -1
+end
+if nextVal > cur then
+  redis.call("SET", KEYS[1], tostring(math.floor(nextVal)))
+  return math.floor(nextVal)
+end
+return math.floor(cur)
 `;
 
 const ENQUEUE_OR_MATCH_LUA = `
@@ -478,9 +927,10 @@ export class RedisRealtimeKvStore implements RealtimeKvStore {
 
     const reply = (await c.eval(
       CAS_SAVE_ROOM_LUA,
-      2,
+      3,
       REDIS_KEYS.roomState(input.code),
       REDIS_KEYS.timersDueZset(),
+      REDIS_KEYS.voiceRevokeIntentsPending(),
       String(input.expectedVersion),
       nextRoomJson,
       String(input.ttlSeconds),
@@ -493,12 +943,20 @@ export class RedisRealtimeKvStore implements RealtimeKvStore {
       input.code,
       serializeTimerOps(input.timerOps),
       String(clearKeys.length),
+      input.closeRoomIntent ? JSON.stringify(input.closeRoomIntent) : "",
       ...clearKeys,
-    )) as [string, string?];
+    )) as [string, string?, string?];
 
     if (reply[0] === "ok") return { status: "ok" };
     if (reply[0] === "ok_index_degraded") {
       return { status: "ok_index_degraded", reason: reply[1] ?? "INDEX_DEGRADED" };
+    }
+    if (reply[0] === "closed_with_pending_intent") {
+      return {
+        status: "closed_with_pending_intent",
+        blockingIntentId: reply[1] ?? "",
+        blockingEventId: reply[2] ?? "",
+      };
     }
     if (reply[0] === "not_found") return { status: "not_found" };
     if (reply[0] === "record_too_large") return { status: "record_too_large" };
@@ -750,6 +1208,194 @@ export class RedisRealtimeKvStore implements RealtimeKvStore {
   async publishControlDisconnect(event: ControlDisconnectEvent): Promise<void> {
     const c = await this.client();
     await c.publish(CONTROL_DISCONNECT_CHANNEL, JSON.stringify(event));
+  }
+
+  async getDuoEpochCache(duoId: string): Promise<number | null> {
+    const c = await this.client();
+    const raw = await c.get(REDIS_KEYS.voiceDuoEpoch(duoId));
+    if (raw === null) return null;
+    const num = Number(raw);
+    return Number.isInteger(num) && num >= 1 ? num : null;
+  }
+
+  async setMaxEpoch(key: string, targetEpoch: number): Promise<number> {
+    const c = await this.client();
+    const val = (await c.eval(SET_MAX_LUA, 1, key, String(Math.floor(targetEpoch)))) as number;
+    return Number(val);
+  }
+
+  async getRoomTtlSeconds(code: string): Promise<number> {
+    const c = await this.client();
+    return c.ttl(REDIS_KEYS.roomState(code));
+  }
+
+  async reserveVoiceIssuance(input: {
+    code: string;
+    actorUid: string;
+    reservationId: string;
+    expectedEpoch?: number;
+    nowMs: number;
+    ttlMs: number;
+    maxReservations: number;
+  }): Promise<ReserveVoiceIssuanceResult> {
+    const c = await this.client();
+    const reply = (await c.eval(
+      RESERVE_VOICE_ISSUANCE_LUA,
+      1,
+      REDIS_KEYS.roomState(input.code),
+      input.actorUid,
+      input.reservationId,
+      String(input.expectedEpoch ?? 0),
+      String(input.nowMs),
+      String(input.ttlMs),
+      String(input.maxReservations),
+      String(MAX_ROOM_RECORD_BYTES),
+    )) as [string, string?, string?, string?];
+    switch (reply[0]) {
+      case "reserved":
+        return {
+          status: "reserved",
+          epoch: Number(reply[1]),
+          expiresAtMs: Number(reply[2]),
+          seatedUids: reply[3] ? (JSON.parse(reply[3]) as string[]) : [],
+        };
+      case "not_found":
+      case "voice_forbidden":
+      case "room_not_eligible":
+      case "voice_revoked":
+      case "voice_revocation_pending":
+      case "reservation_limit":
+      case "record_too_large":
+      case "wrong_type":
+        return { status: reply[0] };
+      case "version_conflict":
+        return { status: "version_conflict", currentEpoch: Number(reply[1] ?? 1) };
+      default:
+        return { status: "invalid_input" };
+    }
+  }
+
+  async finalizeVoiceIssuance(input: {
+    code: string;
+    reservationId: string;
+    expectedEpoch: number;
+    nowMs: number;
+  }): Promise<FinalizeVoiceIssuanceResult> {
+    const c = await this.client();
+    const reply = (await c.eval(
+      FINALIZE_VOICE_ISSUANCE_LUA,
+      1,
+      REDIS_KEYS.roomState(input.code),
+      input.reservationId,
+      String(input.expectedEpoch),
+      String(input.nowMs),
+    )) as [string, string?, string?];
+    if (reply[0] === "committed") {
+      return {
+        status: "committed",
+        epoch: Number(reply[1]),
+        seatedUids: reply[2] ? (JSON.parse(reply[2]) as string[]) : [],
+      };
+    }
+    if (reply[0] === "version_conflict") {
+      return { status: "version_conflict", currentEpoch: Number(reply[1] ?? 1) };
+    }
+    if (reply[0] === "not_found" || reply[0] === "stale_or_revoked") {
+      return { status: reply[0] };
+    }
+    return { status: "invalid_input" };
+  }
+
+  async cancelVoiceReservation(code: string, reservationId: string): Promise<void> {
+    const c = await this.client();
+    await c.eval(CANCEL_VOICE_RESERVATION_LUA, 1, REDIS_KEYS.roomState(code), reservationId);
+  }
+
+  async revokeRoomVoiceOnly(input: {
+    code: string;
+    intentId: string;
+    eventType: VoiceRevocationEventType;
+    parentEventId?: string;
+    targetUids: string[];
+    nowMs: number;
+  }): Promise<RevokeRoomVoiceOnlyResult> {
+    const c = await this.client();
+    const reply = (await c.eval(
+      REVOKE_ROOM_VOICE_ONLY_LUA,
+      2,
+      REDIS_KEYS.roomState(input.code),
+      REDIS_KEYS.voiceRevokeIntentsPending(),
+      input.code,
+      input.intentId,
+      input.eventType,
+      input.parentEventId ?? "",
+      JSON.stringify(input.targetUids),
+      String(input.nowMs),
+      String(MAX_ROOM_RECORD_BYTES),
+    )) as [string, string?, string?];
+    if (reply[0] === "ok") {
+      return {
+        status: "ok",
+        idempotent: reply[1] === "1",
+        intent: JSON.parse(reply[2]!) as RoomVoiceRevocationIntent,
+        ttlPersisted: true,
+      };
+    }
+    if (reply[0] === "intent_conflict") {
+      return {
+        status: "intent_conflict",
+        blockingIntentId: reply[1] ?? "",
+        blockingEventId: reply[2] ?? "",
+      };
+    }
+    if (reply[0] === "not_found" || reply[0] === "seat_mismatch" || reply[0] === "record_too_large") {
+      return { status: reply[0] };
+    }
+    return { status: "invalid_input" };
+  }
+
+  async clearRevocationIntent(input: {
+    code: string;
+    expectedIntentId: string;
+    followupIntentId: string;
+    nowMs: number;
+    restoreTtlSeconds: number;
+  }): Promise<ClearRevocationIntentResult> {
+    const c = await this.client();
+    const reply = (await c.eval(
+      CLEAR_REVOCATION_INTENT_LUA,
+      2,
+      REDIS_KEYS.roomState(input.code),
+      REDIS_KEYS.voiceRevokeIntentsPending(),
+      input.code,
+      input.expectedIntentId,
+      input.followupIntentId,
+      String(input.nowMs),
+      String(input.restoreTtlSeconds),
+    )) as [string, string?];
+    if (reply[0] === "cleared") {
+      return { status: "cleared", restoredTtlSeconds: Number(reply[1] ?? input.restoreTtlSeconds) };
+    }
+    if (reply[0] === "followup_intent_promoted") {
+      return {
+        status: "followup_intent_promoted",
+        intent: JSON.parse(reply[1]!) as RoomVoiceRevocationIntent,
+      };
+    }
+    if (reply[0] === "noop_mismatch" || reply[0] === "not_found") {
+      return { status: reply[0] };
+    }
+    return { status: "invalid_input" };
+  }
+
+  async listPendingRevokeHintCodes(): Promise<string[]> {
+    const c = await this.client();
+    return c.smembers(REDIS_KEYS.voiceRevokeIntentsPending());
+  }
+
+  async removePendingRevokeHint(code: string): Promise<void> {
+    const c = await this.client();
+    await c.srem(REDIS_KEYS.voiceRevokeIntentsPending(), code);
   }
 }
 

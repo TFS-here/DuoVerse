@@ -54,6 +54,35 @@ export interface RoomIdempotencyEntry {
   expiresAtMs: number;
 }
 
+export type VoiceRevocationEventType =
+  | "duo_ended"
+  | "player_blocked"
+  | "account_suspended"
+  | "voice_restricted"
+  | "room_closed"
+  | "session_revoked";
+
+export type RoomVoiceStatus = "open" | "revoked" | "closed";
+
+export interface VoiceIssuanceReservation {
+  uid: string;
+  epoch: number;
+  expiresAtMs: number;
+}
+
+export interface RoomVoiceRevocationIntent {
+  intentId: string;
+  eventId: string;
+  eventType: VoiceRevocationEventType;
+  parentEventId?: string;
+  roomType: "room";
+  roomRef: string;
+  oldEpoch: number;
+  targetEpoch: number;
+  targetUids: string[];
+  createdAtMs: number;
+}
+
 export interface ServerRoomRecord {
   code: string;
   gameId: GameId;
@@ -67,6 +96,12 @@ export interface ServerRoomRecord {
   timerIntents?: Partial<Record<DistributedTimerType, DistributedTimerJob>>;
   /** Bounded successful idempotency acks stored inside the single room JSON value. */
   idempotencyRecords?: Record<string, RoomIdempotencyEntry>;
+  /** M13.5 authoritative embedded voice lifecycle metadata inside the single room JSON value. */
+  voiceEpoch?: number;
+  voiceStatus?: RoomVoiceStatus;
+  voiceIssuanceReservations?: Record<string, VoiceIssuanceReservation>;
+  voiceRevocationIntent?: RoomVoiceRevocationIntent;
+  needsCloseRevocation?: boolean;
   createdAtIso: string;
   updatedAtIso: string;
 }
@@ -118,8 +153,10 @@ export interface CasSaveRoomInput {
   nowMs?: number;
   maxBytes?: number;
   deleteRoom?: boolean;
-  clearActiveRoomUids?: string[];
+  /** Set when closing a room: commits `status="closed"`, `voiceStatus="closed"`, non-expiring intent/needsCloseRevocation (never blindly DELs). */
+  closeRoomIntent?: RoomVoiceRevocationIntent;
   /** Verified against authoritative embedded `idempotencyRecords` inside Lua (no separate write key). */
+  clearActiveRoomUids?: string[];
   idempotency?: IdempotencyCommitSpec;
   /** Derived scheduling-index updates executed safely via pcall AFTER authoritative SET. */
   timerOps?: CasTimerOp[];
@@ -127,8 +164,8 @@ export interface CasSaveRoomInput {
 
 export type CasSaveRoomResult =
   | { status: "ok" }
-  /** Authoritative room record + timerIntents + idempotency committed safely; derived ZSET needs reconcile. */
   | { status: "ok_index_degraded"; reason: string }
+  | { status: "closed_with_pending_intent"; blockingIntentId: string; blockingEventId: string }
   | { status: "not_found" }
   | { status: "version_conflict"; latestRoom: ServerRoomRecord | null }
   | { status: "idempotent_hit"; responseJson: string }
@@ -136,6 +173,41 @@ export type CasSaveRoomResult =
   | { status: "record_too_large" }
   | { status: "corrupted_room" }
   | { status: "wrong_type" }
+  | { status: "invalid_input" };
+
+export type ReserveVoiceIssuanceResult =
+  | { status: "reserved"; epoch: number; expiresAtMs: number; seatedUids: string[] }
+  | { status: "not_found" }
+  | { status: "voice_forbidden" }
+  | { status: "room_not_eligible" }
+  | { status: "voice_revoked" }
+  | { status: "voice_revocation_pending" }
+  | { status: "version_conflict"; currentEpoch: number }
+  | { status: "reservation_limit" }
+  | { status: "record_too_large" }
+  | { status: "wrong_type" }
+  | { status: "invalid_input" };
+
+export type FinalizeVoiceIssuanceResult =
+  | { status: "committed"; epoch: number; seatedUids: string[] }
+  | { status: "not_found" }
+  | { status: "stale_or_revoked" }
+  | { status: "version_conflict"; currentEpoch: number }
+  | { status: "invalid_input" };
+
+export type RevokeRoomVoiceOnlyResult =
+  | { status: "ok"; idempotent: boolean; intent: RoomVoiceRevocationIntent; ttlPersisted: boolean }
+  | { status: "not_found" }
+  | { status: "seat_mismatch" }
+  | { status: "intent_conflict"; blockingIntentId: string; blockingEventId: string }
+  | { status: "record_too_large" }
+  | { status: "invalid_input" };
+
+export type ClearRevocationIntentResult =
+  | { status: "cleared"; restoredTtlSeconds: number }
+  | { status: "followup_intent_promoted"; intent: RoomVoiceRevocationIntent }
+  | { status: "noop_mismatch" }
+  | { status: "not_found" }
   | { status: "invalid_input" };
 
 export type CreateRoomResult =
@@ -240,6 +312,44 @@ export interface RealtimeKvStore {
 
   // Forced disconnect pub/sub
   publishControlDisconnect(event: ControlDisconnectEvent): Promise<void>;
+
+  // M13.5 Voice Epoch & Embedded Single-Key Room Intent Operations
+  getDuoEpochCache?(duoId: string): Promise<number | null>;
+  setMaxEpoch?(key: string, targetEpoch: number): Promise<number>;
+  getRoomTtlSeconds?(code: string): Promise<number>;
+  reserveVoiceIssuance?(input: {
+    code: string;
+    actorUid: string;
+    reservationId: string;
+    expectedEpoch?: number;
+    nowMs: number;
+    ttlMs: number;
+    maxReservations: number;
+  }): Promise<ReserveVoiceIssuanceResult>;
+  finalizeVoiceIssuance?(input: {
+    code: string;
+    reservationId: string;
+    expectedEpoch: number;
+    nowMs: number;
+  }): Promise<FinalizeVoiceIssuanceResult>;
+  cancelVoiceReservation?(code: string, reservationId: string): Promise<void>;
+  revokeRoomVoiceOnly?(input: {
+    code: string;
+    intentId: string;
+    eventType: VoiceRevocationEventType;
+    parentEventId?: string;
+    targetUids: string[];
+    nowMs: number;
+  }): Promise<RevokeRoomVoiceOnlyResult>;
+  clearRevocationIntent?(input: {
+    code: string;
+    expectedIntentId: string;
+    followupIntentId: string;
+    nowMs: number;
+    restoreTtlSeconds: number;
+  }): Promise<ClearRevocationIntentResult>;
+  listPendingRevokeHintCodes?(): Promise<string[]>;
+  removePendingRevokeHint?(code: string): Promise<void>;
 }
 
 export interface RoomInviteRepository {

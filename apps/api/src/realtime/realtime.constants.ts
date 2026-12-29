@@ -29,6 +29,10 @@ export const OUTBOX_DELIVERED_RETENTION_DAYS = 7;
 export const OUTBOX_PENDING_RETENTION_DAYS = 30;
 export const OUTBOX_FAILED_RETENTION_DAYS = 90; // explicit opt-in archival cutoff only
 export const MAX_ROOM_RECORD_BYTES = 65_536; // 64 KiB hard cap protecting Redis memory
+export const VOICE_METADATA_RESERVED_BYTES = 8_192; // 8 KiB reserved strictly for revocation metadata
+export const MAX_GAMEPLAY_ROOM_RECORD_BYTES = MAX_ROOM_RECORD_BYTES - VOICE_METADATA_RESERVED_BYTES; // 56 KiB cap for normal gameplay writes
+export const MAX_VOICE_RESERVATIONS = 8;
+export const VOICE_RESERVATION_TTL_MS = 10_000;
 export const MAX_IDEMPOTENCY_RECORDS = 64; // bounded per-room embedded successful ack table
 export const MATCHMAKING_SCAN_WINDOW = 50; // inspect up to 50 oldest entries (avoids HOL cap)
 export const MAX_CAS_RETRIES = 4;
@@ -69,6 +73,8 @@ export const REDIS_KEYS = {
   timersDueZset: () => `dv:timers:due`,
   timerJob: (jobId: string) => `dv:timers:job:${jobId}`,
   timerRoomPointer: (code: string, type: string) => `dv:timers:room:${code}:${type}`,
+  voiceDuoEpoch: (duoId: string) => `dv:voice:epoch:duo:${duoId}`,
+  voiceRevokeIntentsPending: () => `dv:voice:revoke_intents:pending`,
 } as const;
 
 export function generateRoomCode(): string {
