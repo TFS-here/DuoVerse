@@ -149,6 +149,7 @@ jobs:
           pnpm --filter @duoverse/api exec node --test --test-concurrency=1 --test-timeout=60000 --test-reporter=spec dist-test/test/gate0.realtime.integration.spec.js
           pnpm --filter @duoverse/api exec node --test --test-concurrency=1 --test-timeout=60000 --test-reporter=spec dist-test/test/messaging.postgres.integration.spec.js
           pnpm --filter @duoverse/api exec node --test --test-concurrency=1 --test-timeout=60000 --test-reporter=spec dist-test/test/messaging.realtime.integration.spec.js
+          pnpm --filter @duoverse/api exec node --test --test-concurrency=1 --test-timeout=60000 --test-reporter=spec dist-test/test/voice.integration.spec.js
 
       - name: Stop CI Redis container
         if: always()

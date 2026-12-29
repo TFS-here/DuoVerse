@@ -14,7 +14,12 @@ import {
   TIMER_LEASE_MS,
 } from "../src/realtime/realtime.constants";
 import { RedisRealtimeKvStore } from "../src/realtime/redis-realtime.store";
-import type { ServerRoomRecord } from "../src/realtime/realtime.types";
+import { ApiException } from "../src/common/api-exception";
+import { MatchEngineService } from "../src/realtime/match-engine.service";
+import { RoomsService } from "../src/realtime/rooms.service";
+import type { GamesService } from "../src/games/games.service";
+import type { SocialRepository } from "../src/social/social.types";
+import type { RoomInviteRepository, ServerRoomRecord } from "../src/realtime/realtime.types";
 
 /**
  * Real PostgreSQL & Redis CI Integration Suite for Milestone 12 Final Consistency.
@@ -553,6 +558,118 @@ test(
       const delPipe = client.pipeline();
       for (const code of codes) delPipe.del(REDIS_KEYS.roomState(code));
       await delPipe.exec();
+      await client.quit();
+    }
+  },
+);
+
+test(
+  "F-14: real Redis 7 Lua invalid_input maps to { status: 'invalid_input' } and RoomsService fails with 500 INTERNAL_ERROR without retrying",
+  { skip: !runRedis },
+  async () => {
+    const client = new Redis(process.env.REDIS_URL!, { lazyConnect: true });
+    const store = new RedisRealtimeKvStore({ getClient: () => client } as unknown as RedisService);
+    const code = "F14LUA";
+    const nowMs = Date.now();
+
+    try {
+      await client.connect();
+      await client.del(REDIS_KEYS.roomState(code));
+
+      // 1. Real Lua invalid_input on createRoomIfAbsent (non-positive TTL & malformed timerOps).
+      const badCreateTtl = await store.createRoomIfAbsent(makeSampleRoom(code, 1), 0);
+      assert.deepEqual(badCreateTtl, { status: "invalid_input" });
+      assert.equal(await store.getRoom(code), null);
+
+      const badCreateOps = await store.createRoomIfAbsent(makeSampleRoom(code, 1), 120, [
+        { op: "invalid" } as never,
+      ]);
+      assert.deepEqual(badCreateOps, { status: "invalid_input" });
+      assert.equal(await store.getRoom(code), null);
+
+      // Seed valid room for casSaveRoom tests.
+      const seeded = makeSampleRoom(code, 1);
+      seeded.slots = [
+        {
+          player: {
+            uid: "DV-M12A-2345",
+            nickname: "Alice",
+            avatar: {
+              bg: "#3D3178",
+              skin: "#E2A681",
+              hair: "#1F1638",
+              outfit: "#A78BFA",
+              hairStyle: "short",
+              accessory: "none",
+            },
+            level: 1,
+          },
+          ready: false,
+          connected: true,
+          wantsRematch: false,
+          disconnectedAtIso: null,
+        },
+        null,
+      ];
+      assert.deepEqual(await store.createRoomIfAbsent(seeded, 120), { status: "created" });
+
+      // 2. Real Lua invalid_input on casSaveRoom (non-positive TTL & malformed timerOps).
+      const badCasTtl = await store.casSaveRoom({
+        code,
+        expectedVersion: 1,
+        nextRoom: makeSampleRoom(code, 2),
+        ttlSeconds: -1,
+        nowMs,
+      });
+      assert.deepEqual(badCasTtl, { status: "invalid_input" });
+
+      const badCasOps = await store.casSaveRoom({
+        code,
+        expectedVersion: 1,
+        nextRoom: makeSampleRoom(code, 2),
+        ttlSeconds: 120,
+        nowMs,
+        timerOps: [{ op: "schedule", job: { jobId: "", type: "turn_timeout" }, ttlSeconds: 0 } as never],
+      });
+      assert.deepEqual(badCasOps, { status: "invalid_input" });
+      assert.equal((await store.getRoom(code))?.version, 1);
+
+      // 3. RoomsService retry loop (joinRoom) MUST map real Lua invalid_input to 500 INTERNAL_ERROR
+      //    (NOT 409 VERSION_CONFLICT) with casCalls === 1 (zero unintended CAS retry!).
+      let casCalls = 0;
+      const origCas = store.casSaveRoom.bind(store);
+      store.casSaveRoom = async (input) => {
+        casCalls += 1;
+        return origCas({ ...input, ttlSeconds: 0 });
+      };
+      const roomsService = new RoomsService(
+        store,
+        {} as RoomInviteRepository,
+        {
+          isBlockedEitherWay: async () => false,
+          findUserByUid: async (uid: string) => ({
+            id: randomUUID(),
+            uid,
+            nickname: "Bob",
+            avatarJson: null,
+            level: 1,
+          }),
+        } as unknown as SocialRepository,
+        new MatchEngineService(),
+        {} as GamesService,
+      );
+
+      await assert.rejects(
+        () => roomsService.joinRoom("DV-M12A-2345", code),
+        (err: unknown) =>
+          err instanceof ApiException &&
+          err.getStatus() === 500 &&
+          err.code === "INTERNAL_ERROR",
+      );
+      assert.equal(casCalls, 1);
+      store.casSaveRoom = origCas;
+    } finally {
+      await client.del(REDIS_KEYS.roomState(code));
       await client.quit();
     }
   },
