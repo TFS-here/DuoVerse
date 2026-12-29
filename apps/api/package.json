@@ -8,7 +8,7 @@
     "build": "nest build",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test dist-test/src/config/env.schema.spec.js dist-test/src/health/health.controller.spec.js dist-test/src/auth/auth.security.spec.js dist-test/src/social/social.security.spec.js dist-test/src/realtime/realtime.security.spec.js dist-test/src/messaging/messaging.unit.spec.js dist-test/src/messaging/messaging.api.spec.js dist-test/src/messaging/messaging.relay.spec.js",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/src/config/env.schema.spec.js dist-test/src/health/health.controller.spec.js dist-test/src/auth/auth.security.spec.js dist-test/src/social/social.security.spec.js dist-test/src/realtime/realtime.security.spec.js dist-test/src/messaging/messaging.unit.spec.js dist-test/src/messaging/messaging.api.spec.js dist-test/src/messaging/messaging.relay.spec.js dist-test/src/voice/voice.security.spec.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },
@@ -26,6 +26,7 @@
     "cookie-parser": "^1.4.7",
     "helmet": "^8.1.0",
     "ioredis": "^5.8.0",
+    "livekit-server-sdk": "2.21.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "socket.io": "^4.8.1",

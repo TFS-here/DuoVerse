@@ -11,10 +11,12 @@ import { MessagingModule } from "./messaging/messaging.module";
 import { ObservabilityModule } from "./observability/observability.module";
 import { RealtimeModule } from "./realtime/realtime.module";
 import { SocialModule } from "./social/social.module";
+import { VoiceModule } from "./voice/voice.module";
 
 /**
- * Root NestJS application module (Milestone 12: Auth, Social, Authoritative Games & Socket.IO Realtime).
- * LiveKit voice, messaging, Coin economy, and admin dashboard arrive in subsequent milestones.
+ * Root NestJS application module (Milestone 13.5: Auth, Social, Messaging, Authoritative Games,
+ * Socket.IO Realtime & LiveKit Voice Backend).
+ * Voice client UI (M13.6), Coin economy, and admin dashboard arrive in subsequent milestones.
  */
 @Module({
   imports: [
@@ -28,6 +30,7 @@ import { SocialModule } from "./social/social.module";
     MessagingModule,
     GamesModule,
     RealtimeModule,
+    VoiceModule,
     HealthModule,
   ],
 })
