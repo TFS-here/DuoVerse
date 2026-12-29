@@ -471,7 +471,7 @@ test(
     try {
       const h = createHarness(prisma, redis);
       const users = await seedUsers(prisma);
-      const code = "M35RM1";
+      const code = "M35RM2";
       await h.kv.createRoomIfAbsent(makeRoom(code, [UIDS[0], UIDS[1]]), ROOM_TTL_SECONDS);
 
       // Unseated user rejected BEFORE createRoom()
