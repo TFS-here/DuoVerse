@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { Bell, Mic, MicOff, Search } from "lucide-react";
+import { Bell, LogOut, Mic, MicOff, Search, Settings, User } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useLogout } from "@/features/auth/hooks/use-logout";
 import {
   useAcceptFriendRequestMutation,
   useDeclineFriendRequestMutation,
@@ -67,6 +68,8 @@ export function TopBar({
   const inParty = useVoiceStore((s) => s.inParty);
   const muted = useVoiceStore((s) => s.muted);
   const { toggleMute } = useVoiceSession();
+  const { logout, isLoggingOut } = useLogout();
+  const showAccountMenu = !isMockMode && me.uid !== "GUEST";
 
   const unreadCount = unreadCountOverride ?? notifications.filter((n) => !n.read).length;
 
@@ -290,13 +293,70 @@ export function TopBar({
           </PopoverContent>
         </Popover>
 
-        <Link
-          href={ROUTES.me}
-          aria-label="My profile"
-          className="inline-flex h-11 w-11 items-center justify-center rounded-full"
-        >
-          <Avatar avatar={me.avatar} label={`${me.nickname} avatar`} size={40} />
-        </Link>
+        {showAccountMenu ? (
+          <Popover
+            open={popover === "account"}
+            onOpenChange={(open) => setPopover(open ? "account" : null)}
+          >
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label="Account menu"
+                aria-expanded={popover === "account"}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full"
+              >
+                <Avatar avatar={me.avatar} label={`${me.nickname} avatar`} size={40} />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" sideOffset={8} className="w-[240px] p-2">
+              <div className="border-b border-border-subtle px-2.5 pb-2 pt-1">
+                <b className="block truncate text-sm font-bold text-text-primary">{me.nickname}</b>
+                <span className="dv-mono block truncate text-xs text-text-muted">{me.uid}</span>
+              </div>
+              <div className="mt-1 space-y-1">
+                <Button
+                  asChild
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={closePopover}
+                >
+                  <Link href={ROUTES.me}>
+                    <User className="h-4 w-4" aria-hidden="true" />
+                    My profile
+                  </Link>
+                </Button>
+                <Button
+                  asChild
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={closePopover}
+                >
+                  <Link href={ROUTES.settingsAccount}>
+                    <Settings className="h-4 w-4" aria-hidden="true" />
+                    Settings
+                  </Link>
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start text-danger hover:bg-bg-raised"
+                  loading={isLoggingOut}
+                  onClick={() => void logout()}
+                >
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  Log out
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
+        ) : (
+          <Link
+            href={ROUTES.me}
+            aria-label="My profile"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full"
+          >
+            <Avatar avatar={me.avatar} label={`${me.nickname} avatar`} size={40} />
+          </Link>
+        )}
       </div>
     </header>
   );

@@ -8,7 +8,7 @@ export type ActiveDialog =
   | { type: "join-code" }
   | null;
 
-export type ActivePopover = "bell" | "party" | null;
+export type ActivePopover = "bell" | "party" | "account" | null;
 
 interface OverlayState {
   dialog: ActiveDialog;

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ChevronRight, Copy, Pencil, Settings, SlidersHorizontal, Sparkles, Trophy } from "lucide-react";
+import { ChevronRight, Copy, LogOut, Pencil, Settings, SlidersHorizontal, Sparkles, Trophy } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ErrorState } from "@/components/shared/error-state";
@@ -12,6 +12,7 @@ import { SectionHeader } from "@/components/shared/section-header";
 import { XpBar } from "@/components/shared/xp-bar";
 import { Button } from "@/components/ui/button";
 import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import { useLogout } from "@/features/auth/hooks/use-logout";
 import { EditProfileDialog } from "@/features/profile/components/edit-profile-dialog";
 import { useMatchHistoryQuery } from "@/features/realtime/hooks/use-games-queries";
 import { formatShortRelativeTime } from "@/features/social/social-mappers";
@@ -27,6 +28,7 @@ type ProfileDemoState = "normal" | "empty" | "error";
 
 export function PlayerProfileView() {
   const authQuery = useAuthSession();
+  const { logout, isLoggingOut } = useLogout();
   const liveHistoryQuery = useMatchHistoryQuery({ limit: 10 });
 
   const mockNickname = useMockAccountStore((s) => s.nickname);
@@ -128,6 +130,16 @@ export function PlayerProfileView() {
                   Settings
                 </Link>
               </Button>
+              {!isMockMode && (
+                <Button
+                  variant="secondary"
+                  loading={isLoggingOut}
+                  onClick={() => void logout()}
+                >
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  Log out
+                </Button>
+              )}
               {isMockMode && (
                 <>
                   <Button asChild variant="secondary">
