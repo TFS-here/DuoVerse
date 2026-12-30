@@ -39,6 +39,7 @@ import {
   sha256Hex,
 } from "./crypto.util";
 import { ConsoleEmailSenderService } from "./console-email-sender.service";
+import { ResendEmailSenderService } from "./resend-email-sender.service";
 import { RedisRateLimiterService } from "./redis-rate-limiter.service";
 import type { RedisService } from "../cache/redis.service";
 
@@ -742,5 +743,105 @@ test("CORS origin callback rejects disallowed Origin with 403 ORIGIN_DENIED over
     assert.equal(noOrigin.status, 201);
   } finally {
     await app.close();
+  }
+});
+
+test("ResendEmailSenderService posts verification/reset links, rejects placeholder keys, and never logs secrets", async () => {
+  const logs: Array<{ event: string; meta: Record<string, unknown> }> = [];
+  const logger = {
+    info(event: string, meta: Record<string, unknown> = {}) {
+      logs.push({ event, meta });
+    },
+    warn(event: string, meta: Record<string, unknown> = {}) {
+      logs.push({ event, meta });
+    },
+    error(event: string, meta: Record<string, unknown> = {}) {
+      logs.push({ event, meta });
+    },
+  } as unknown as StructuredLoggerService;
+
+  const baseEnv: AppEnv = {
+    NODE_ENV: "production",
+    PORT: 4000,
+    HOST: "0.0.0.0",
+    DATABASE_URL: "postgresql://u:p@localhost:5432/db",
+    REDIS_URL: "redis://localhost:6379",
+    SESSION_SECRET: "x".repeat(32),
+    ALLOWED_ORIGINS: ["https://duoverse-iodt.onrender.com/"],
+    LIVEKIT_URL: "",
+    LIVEKIT_API_KEY: "",
+    LIVEKIT_API_SECRET: "",
+    EMAIL_PROVIDER: "resend",
+    EMAIL_API_KEY: "unused-staging",
+    EMAIL_FROM: "DuoVerse <noreply@example.test>",
+    STORAGE_ENDPOINT: "",
+    STORAGE_BUCKET: "",
+    STORAGE_ACCESS_KEY: "",
+    STORAGE_SECRET_KEY: "",
+    STORAGE_REGION: "auto",
+  };
+
+  // Placeholder key fails before touching network
+  const unconfigured = new ResendEmailSenderService(baseEnv, logger);
+  const origFetch = globalThis.fetch;
+  let fetchCalled = false;
+  globalThis.fetch = (async () => {
+    fetchCalled = true;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => unconfigured.sendVerificationEmail("user@example.test", "secret-tok-1"),
+      /not configured/,
+    );
+    assert.equal(fetchCalled, false);
+
+    // Configured key calls Resend HTTPS API with properly encoded URLs
+    const calls: Array<{ url: string; auth: string | null; body: { from: string; to: string[]; subject: string; text: string; html: string } }> = [];
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url: String(url),
+        auth: headers.get("authorization"),
+        body: JSON.parse(String(init?.body)),
+      });
+      return new Response(JSON.stringify({ id: "re_msg_123" }), { status: 200 });
+    }) as typeof fetch;
+
+    const fakeApiKey = "re_test_fake_key_never_logged";
+    const configured = new ResendEmailSenderService({ ...baseEnv, EMAIL_API_KEY: fakeApiKey }, logger);
+    await configured.sendVerificationEmail("player@example.test", "tok/verify+1");
+    await configured.sendPasswordResetEmail("player@example.test", "tok/reset+2");
+
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]?.url, "https://api.resend.com/emails");
+    assert.equal(calls[0]?.auth, `Bearer ${fakeApiKey}`);
+    assert.equal(
+      calls[0]?.body.text.includes("https://duoverse-iodt.onrender.com/verify-email/tok%2Fverify%2B1"),
+      true,
+    );
+    assert.equal(
+      calls[1]?.body.text.includes("https://duoverse-iodt.onrender.com/reset-password/tok%2Freset%2B2"),
+      true,
+    );
+
+    // Non-2xx response throws clean error without leaking response body
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: "private provider body" }), { status: 422 })) as typeof fetch;
+    await assert.rejects(
+      () => configured.sendVerificationEmail("player@example.test", "tok-err"),
+      (err: unknown) =>
+        err instanceof Error && err.message.includes("HTTP 422") && !err.message.includes("private provider body"),
+    );
+
+    const serializedLogs = JSON.stringify(logs);
+    assert.equal(serializedLogs.includes(fakeApiKey), false);
+    assert.equal(serializedLogs.includes("player@example.test"), false);
+    assert.equal(serializedLogs.includes("tok/verify"), false);
+    assert.equal(serializedLogs.includes("tok/reset"), false);
+    assert.equal(serializedLogs.includes("tok-err"), false);
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });
