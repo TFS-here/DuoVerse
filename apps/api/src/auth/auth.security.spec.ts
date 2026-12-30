@@ -224,6 +224,38 @@ class InMemoryAuthRepository implements AuthRepository {
   async recordAuditEvent(event: AuditEventInput): Promise<void> {
     this.audits.push(event);
   }
+
+  async updateProfile(input: {
+    userId: string;
+    nickname: string;
+    bio?: string;
+    coverId?: string;
+    markOnboardingComplete?: boolean;
+    now: Date;
+  }): Promise<AuthUserRecord> {
+    const user = this.users.get(input.userId);
+    if (!user) throw new Error("User not found");
+    user.nickname = input.nickname;
+    if (input.bio !== undefined) user.bio = input.bio;
+    if (input.coverId !== undefined) user.coverId = input.coverId;
+    if (input.markOnboardingComplete && !user.onboardingCompletedAt) {
+      user.onboardingCompletedAt = input.now;
+    }
+    user.updatedAt = input.now;
+    return user;
+  }
+
+  async updateAvatar(input: {
+    userId: string;
+    avatar: AvatarConfigDTO;
+    now: Date;
+  }): Promise<AuthUserRecord> {
+    const user = this.users.get(input.userId);
+    if (!user) throw new Error("User not found");
+    user.avatarJson = input.avatar;
+    user.updatedAt = input.now;
+    return user;
+  }
 }
 
 class InMemoryRateLimiter implements RateLimiter {
@@ -844,4 +876,82 @@ test("ResendEmailSenderService posts verification/reset links, rejects placehold
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test("updateProfile, updateAvatar, and saveOnboardingNickname persist safely and reject reserved nicknames", async () => {
+  const repo = new InMemoryAuthRepository();
+  const service = new AuthService(
+    repo,
+    new InMemoryRateLimiter(),
+    new CaptureEmailSender(),
+    new CaptureRevocationPublisher(),
+  );
+  const meta = { requestId: "req-prof", ipAddress: "127.0.0.1", userAgent: "test" };
+  const created = await repo.createUserWithCredentialAndToken({
+    uid: "DV-PRUF-2345",
+    email: "profile@example.test",
+    birthDate: new Date("2000-01-01T00:00:00.000Z"),
+    avatarJson: {
+      bg: "#3D3178",
+      skin: "#C68642",
+      hair: "#241936",
+      outfit: "#8B6DF0",
+      hairStyle: "short",
+      accessory: "none",
+    },
+    passwordHash: "hash",
+    verificationTokenHash: sha256Hex("tok-p"),
+    verificationExpiresAt: new Date(Date.now() + 60_000),
+  });
+  const auth: AuthContext = {
+    user: created,
+    session: {
+      id: randomUUID(),
+      userId: created.id,
+      tokenHash: sha256Hex("sess-p"),
+      reauthValidUntil: null,
+      mfaVerifiedAt: null,
+      ipAddress: null,
+      userAgent: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+      createdAt: new Date(),
+      lastSeenAt: new Date(),
+    },
+  };
+
+  await assert.rejects(
+    () => service.saveOnboardingNickname(auth, "Admin", meta),
+    (err: unknown) => err instanceof ApiException && err.getStatus() === 400 && err.code === "VALIDATION_ERROR",
+  );
+
+  const onboarded = await service.saveOnboardingNickname(auth, "তাসনিম", meta);
+  assert.equal(onboarded.user.nickname, "তাসনিম");
+  assert.equal(onboarded.user.onboardingComplete, true);
+
+  const updatedProfile = await service.updateProfile(
+    auth,
+    { nickname: "TasnimBD", bio: "Love Four in a Row!", coverId: "calm-waves" },
+    meta,
+  );
+  assert.equal(updatedProfile.user.nickname, "TasnimBD");
+  assert.equal(updatedProfile.user.bio, "Love Four in a Row!");
+  assert.equal(updatedProfile.user.coverId, "calm-waves");
+  assert.equal("email" in updatedProfile.user, false);
+  assert.equal("birthDate" in updatedProfile.user, false);
+
+  const nextAvatar: AvatarConfigDTO = {
+    bg: "#1F4A63",
+    skin: "#E0AC85",
+    hair: "#100C1C",
+    outfit: "#5EDDF0",
+    hairStyle: "long",
+    accessory: "glasses",
+  };
+  const updatedAvatar = await service.updateAvatar(auth, nextAvatar, meta);
+  assert.deepEqual(updatedAvatar.user.avatar, nextAvatar);
+  assert.equal(AuthSessionResponseSchema.safeParse(updatedAvatar).success, true);
+  assert.equal(repo.audits.some((e) => e.eventType === "onboarding_nickname_set"), true);
+  assert.equal(repo.audits.some((e) => e.eventType === "profile_updated"), true);
+  assert.equal(repo.audits.some((e) => e.eventType === "avatar_updated"), true);
 });

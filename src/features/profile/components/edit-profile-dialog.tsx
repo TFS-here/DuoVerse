@@ -14,6 +14,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { AllowedCoverIdSchema, type AuthSessionResponseDTO } from "@duoverse/contracts";
+import { DuoVerseApiError } from "@/lib/api/client";
+import { updateProfileWithApi } from "@/lib/api/auth";
+import { isMockMode } from "@/lib/env";
 import { PROFILE_COVER_PRESETS } from "@/lib/constants/avatar-catalog";
 import { countGraphemes, countRawGraphemes } from "@/lib/utils/unicode-text";
 import { mockSaveProfile } from "@/mocks/api/profile";
@@ -27,7 +31,10 @@ interface EditProfileDialogProps {
   initialCoverId: string;
   simulateError?: boolean;
   onClose: () => void;
-  onSaved: (next: { nickname: string; bio: string; coverId: string }) => void;
+  onSaved: (
+    next: { nickname: string; bio: string; coverId: string },
+    liveSession?: AuthSessionResponseDTO,
+  ) => void;
 }
 
 export function EditProfileDialog({
@@ -87,12 +94,37 @@ export function EditProfileDialog({
     setErrors({});
     setSaving(true);
     try {
-      const res = await mockSaveProfile(parsed.data, simulateError);
-      if (res.status === "error") {
-        setSaveError(res.message);
+      if (isMockMode) {
+        const res = await mockSaveProfile(parsed.data, simulateError);
+        if (res.status === "error") {
+          setSaveError(res.message);
+          return;
+        }
+        onSaved(res.data);
         return;
       }
-      onSaved(res.data);
+
+      const coverParsed = AllowedCoverIdSchema.safeParse(parsed.data.coverId);
+      const safeCoverId = coverParsed.success ? coverParsed.data : "cosmic-orbits";
+      const liveSession = await updateProfileWithApi({
+        nickname: parsed.data.nickname,
+        bio: parsed.data.bio,
+        coverId: safeCoverId,
+      });
+      onSaved(
+        {
+          nickname: liveSession.user.nickname,
+          bio: liveSession.user.bio ?? "",
+          coverId: liveSession.user.coverId ?? safeCoverId,
+        },
+        liveSession,
+      );
+    } catch (err) {
+      setSaveError(
+        err instanceof DuoVerseApiError
+          ? err.message
+          : "Couldn't save your profile. Please try again.",
+      );
     } finally {
       setSaving(false);
     }
@@ -105,7 +137,9 @@ export function EditProfileDialog({
           <DialogHeader>
             <DialogTitle>Edit profile</DialogTitle>
             <DialogDescription>
-              Update your nickname, bio, and built-in cover. Mock preview only.
+              {isMockMode
+                ? "Update your nickname, bio, and built-in cover. Mock preview only."
+                : "Update your nickname, bio, and built-in cover."}
             </DialogDescription>
           </DialogHeader>
 

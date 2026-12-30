@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Inject,
+  Patch,
   Post,
   Req,
   Res,
@@ -15,9 +16,12 @@ import { z } from "zod";
 import {
   ForgotPasswordRequestSchema,
   LoginRequestSchema,
+  OnboardingNicknameRequestSchema,
   ReauthRequestSchema,
   RegisterRequestSchema,
   ResetPasswordRequestSchema,
+  UpdateAvatarRequestSchema,
+  UpdateProfileRequestSchema,
   VerifyTokenRequestSchema,
 } from "@duoverse/contracts";
 import { ApiException } from "../common/api-exception";
@@ -181,6 +185,27 @@ export class AuthController {
   @AllowSuspended()
   getMe(@Req() req: AuthenticatedRequest) {
     return this.authService.getMe(req.auth!);
+  }
+
+  @Patch("me/profile")
+  @HttpCode(HttpStatus.OK)
+  updateProfile(@Body() body: unknown, @Req() req: AuthenticatedRequest) {
+    const dto = parseBody(UpdateProfileRequestSchema, body);
+    return this.authService.updateProfile(req.auth!, dto, extractMeta(req));
+  }
+
+  @Patch("me/avatar")
+  @HttpCode(HttpStatus.OK)
+  updateAvatar(@Body() body: unknown, @Req() req: AuthenticatedRequest) {
+    const dto = parseBody(UpdateAvatarRequestSchema, body);
+    return this.authService.updateAvatar(req.auth!, dto.avatar, extractMeta(req));
+  }
+
+  @Post("me/onboarding/nickname")
+  @HttpCode(HttpStatus.OK)
+  saveOnboardingNickname(@Body() body: unknown, @Req() req: AuthenticatedRequest) {
+    const dto = parseBody(OnboardingNicknameRequestSchema, body);
+    return this.authService.saveOnboardingNickname(req.auth!, dto.nickname, extractMeta(req));
   }
 
   @Post("verify-email/resend")
