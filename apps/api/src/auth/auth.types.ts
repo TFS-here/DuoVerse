@@ -25,6 +25,8 @@ export interface AuthUserRecord {
   restrictedUntil: Date | null;
   restrictionReason: string | null;
   mfaEnabled: boolean;
+  deletionRequestedAt?: Date | null;
+  deletionScheduledFor?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -170,6 +172,12 @@ export interface AuthRepository {
 
   recordAuditEvent(event: AuditEventInput): Promise<void>;
   exportUserData(userId: string, now: Date): Promise<UserDataExport | null>;
+  setDeletionSchedule(input: {
+    userId: string;
+    requestedAt: Date | null;
+    scheduledFor: Date | null;
+    now: Date;
+  }): Promise<AuthUserRecord>;
 }
 
 export interface RateLimitResult {

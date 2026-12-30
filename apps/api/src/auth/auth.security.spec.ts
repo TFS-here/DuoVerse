@@ -299,6 +299,20 @@ class InMemoryAuthRepository implements AuthRepository {
       reportsSubmitted: [],
     };
   }
+
+  async setDeletionSchedule(input: {
+    userId: string;
+    requestedAt: Date | null;
+    scheduledFor: Date | null;
+    now: Date;
+  }): Promise<AuthUserRecord> {
+    const user = this.users.get(input.userId);
+    if (!user) throw new Error("User not found");
+    user.deletionRequestedAt = input.requestedAt;
+    user.deletionScheduledFor = input.scheduledFor;
+    user.updatedAt = input.now;
+    return user;
+  }
 }
 
 class InMemoryRateLimiter implements RateLimiter {
@@ -1080,4 +1094,19 @@ test("changePassword verifies current password, keeps active session, revokes ot
   assert.equal("birthDate" in exported.profile, false);
   assert.equal("email" in exported.profile, false);
   assert.equal(repo.audits.some((e) => e.eventType === "data_export_requested"), true);
+
+  // Account deletion 14-day schedule & cancel lifecycle.
+  await assert.rejects(
+    () => service.scheduleAccountDeletion(auth, "WrongPassword#1", meta),
+    (err: unknown) => err instanceof ApiException && err.getStatus() === 401 && err.code === "INVALID_CREDENTIALS",
+  );
+  const scheduled = await service.scheduleAccountDeletion(auth, "NewPassword#456", meta);
+  assert.equal(scheduled.deletion?.status, "scheduled_deletion");
+  assert.equal(Boolean(scheduled.deletion?.scheduledForIso), true);
+  assert.equal(service.getMe(auth).deletion?.status, "scheduled_deletion");
+  const cancelled = await service.cancelAccountDeletion(auth, meta);
+  assert.equal(cancelled.deletion?.status, "active");
+  assert.equal(cancelled.deletion?.scheduledForIso, null);
+  assert.equal(repo.audits.some((e) => e.eventType === "account_deletion_scheduled"), true);
+  assert.equal(repo.audits.some((e) => e.eventType === "account_deletion_cancelled"), true);
 });

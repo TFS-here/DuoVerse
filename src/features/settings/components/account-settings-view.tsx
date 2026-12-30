@@ -7,9 +7,15 @@ import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
 import { PasswordField, TextField } from "@/components/shared/text-field";
 import { Button } from "@/components/ui/button";
-import { changePasswordWithApi, exportMyDataWithApi } from "@/lib/api/auth";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  cancelAccountDeletionWithApi,
+  changePasswordWithApi,
+  exportMyDataWithApi,
+  scheduleAccountDeletionWithApi,
+} from "@/lib/api/auth";
 import { DuoVerseApiError } from "@/lib/api/client";
-import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import { AUTH_SESSION_QUERY_KEY, useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { useLogout } from "@/features/auth/hooks/use-logout";
 import { SettingsShell } from "@/features/settings/components/settings-shell";
 import { isMockMode } from "@/lib/env";
@@ -32,10 +38,12 @@ export function AccountSettingsView() {
   const cancelMockDeletion = useSettingsStore((s) => s.cancelMockDeletion);
 
   const pushToast = useToastStore((s) => s.push);
+  const queryClient = useQueryClient();
   const authQuery = useAuthSession();
   const { logout, logoutAll, isLoggingOut } = useLogout();
   const [changingPassword, setChangingPassword] = useState(false);
   const [exportingData, setExportingData] = useState(false);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   // Change email mock state
   const [newEmail, setNewEmail] = useState(email);
@@ -502,9 +510,111 @@ export function AccountSettingsView() {
             </Button>
           </section>
 
+          <section
+            aria-labelledby="account-delete-live-heading"
+            className="rounded-[var(--radius-lg)] bg-bg-surface p-5 sm:p-6"
+          >
+            <SectionHeader id="account-delete-live-heading" title="Delete account" />
+            {authQuery.data?.deletion?.status === "scheduled_deletion" ? (
+              <div
+                role="status"
+                className="mt-3 space-y-4 rounded-[var(--radius-md)] border border-danger bg-bg-raised p-4"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-bold text-text-primary">
+                      Account deletion scheduled
+                    </p>
+                    <p className="mt-1 text-sm leading-5 text-text-secondary">
+                      Your account is scheduled for operator-reviewed removal after{" "}
+                      <span className="dv-mono font-semibold text-text-primary">
+                        {authQuery.data.deletion.scheduledForIso?.slice(0, 10) ?? "14 days"} UTC
+                      </span>
+                      . You can cancel anytime before then.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  variant="secondary"
+                  loading={deletingBusy}
+                  onClick={async () => {
+                    setDeletingBusy(true);
+                    try {
+                      const next = await cancelAccountDeletionWithApi();
+                      queryClient.setQueryData(AUTH_SESSION_QUERY_KEY, next);
+                      pushToast("Account deletion cancelled", "success");
+                    } catch (err) {
+                      pushToast(
+                        err instanceof DuoVerseApiError ? err.message : "Couldn't cancel deletion.",
+                        "error",
+                      );
+                    } finally {
+                      setDeletingBusy(false);
+                    }
+                  }}
+                >
+                  Cancel deletion
+                </Button>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleOpenDeleteConfirm}
+                className="mt-3 max-w-[440px] space-y-4"
+                noValidate
+              >
+                <p className="text-sm leading-6 text-text-secondary">
+                  Requesting deletion starts a{" "}
+                  <strong className="font-semibold text-text-primary">
+                    14-day cancellation grace window
+                  </strong>{" "}
+                  before operator-reviewed removal. Confirm with your current password.
+                </p>
+                <PasswordField
+                  label="Confirm with current password"
+                  autoComplete="current-password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  error={deletePwError}
+                />
+                <Button type="submit" variant="danger" loading={deletingBusy}>
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  Request account deletion
+                </Button>
+              </form>
+            )}
+          </section>
+
+          <ConfirmDialog
+            open={confirmDeleteOpen}
+            title="Schedule account deletion?"
+            description="Your account will enter a 14-day cancellation window. You can cancel anytime in Account Settings."
+            confirmLabel="Schedule deletion"
+            cancelLabel="Keep my account"
+            variant="danger"
+            onConfirm={async () => {
+              setConfirmDeleteOpen(false);
+              setDeletingBusy(true);
+              try {
+                const next = await scheduleAccountDeletionWithApi(deletePassword);
+                queryClient.setQueryData(AUTH_SESSION_QUERY_KEY, next);
+                setDeletePassword("");
+                setDeletePwError(null);
+                pushToast("Account deletion scheduled (14-day window)", "info");
+              } catch (err) {
+                setDeletePwError(
+                  err instanceof DuoVerseApiError ? err.message : "Couldn't schedule deletion.",
+                );
+              } finally {
+                setDeletingBusy(false);
+              }
+            }}
+            onCancel={() => setConfirmDeleteOpen(false)}
+          />
+
           <section className="rounded-[var(--radius-lg)] border border-border-subtle bg-bg-surface p-5 text-sm text-text-muted sm:p-6">
-            Email address changes and self-service 14-day account deletion will be enabled after
-            Closed Beta.
+            Self-service email address changes require a verified outbound email domain and will be
+            enabled after Closed Beta.
           </section>
         </>
       )}

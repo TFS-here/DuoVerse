@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -213,6 +214,23 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   exportMyData(@Req() req: AuthenticatedRequest) {
     return this.authService.exportMyData(req.auth!, extractMeta(req));
+  }
+
+  @Post("me/deletion")
+  @HttpCode(HttpStatus.OK)
+  scheduleDeletion(@Body() body: unknown, @Req() req: AuthenticatedRequest) {
+    const dto = parseBody(ReauthRequestSchema, body);
+    return this.authService.scheduleAccountDeletion(
+      req.auth!,
+      dto.currentPassword,
+      extractMeta(req),
+    );
+  }
+
+  @Delete("me/deletion")
+  @HttpCode(HttpStatus.OK)
+  cancelDeletion(@Req() req: AuthenticatedRequest) {
+    return this.authService.cancelAccountDeletion(req.auth!, extractMeta(req));
   }
 
   @Post("verify-email/resend")

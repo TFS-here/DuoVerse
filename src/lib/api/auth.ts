@@ -159,3 +159,20 @@ export async function exportMyDataWithApi(): Promise<Record<string, unknown>> {
     body: {},
   });
 }
+
+export async function scheduleAccountDeletionWithApi(
+  currentPassword: string,
+): Promise<AuthSessionResponseDTO> {
+  return apiRequest("/api/v1/auth/me/deletion", {
+    method: "POST",
+    body: { currentPassword },
+    responseSchema: AuthSessionResponseSchema,
+  });
+}
+
+export async function cancelAccountDeletionWithApi(): Promise<AuthSessionResponseDTO> {
+  return apiRequest("/api/v1/auth/me/deletion", {
+    method: "DELETE",
+    responseSchema: AuthSessionResponseSchema,
+  });
+}

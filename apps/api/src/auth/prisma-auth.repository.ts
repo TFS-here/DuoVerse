@@ -41,6 +41,8 @@ function mapUser(row: {
   restrictedUntil: Date | null;
   restrictionReason: string | null;
   mfaEnabled: boolean;
+  deletionRequestedAt: Date | null;
+  deletionScheduledFor: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }): AuthUserRecord {
@@ -516,5 +518,21 @@ export class PrismaAuthRepository implements AuthRepository {
         createdAtIso: r.createdAt.toISOString(),
       })),
     };
+  }
+
+  async setDeletionSchedule(input: {
+    userId: string;
+    requestedAt: Date | null;
+    scheduledFor: Date | null;
+    now: Date;
+  }): Promise<AuthUserRecord> {
+    const row = await this.prisma.user.update({
+      where: { id: input.userId },
+      data: {
+        deletionRequestedAt: input.requestedAt,
+        deletionScheduledFor: input.scheduledFor,
+      },
+    });
+    return mapUser(row);
   }
 }

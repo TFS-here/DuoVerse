@@ -110,6 +110,8 @@ model User {
   restrictedUntil       DateTime? @map("restricted_until") @db.Timestamptz(3)
   restrictionReason     String?   @map("restriction_reason") @db.VarChar(300)
   mfaEnabled            Boolean   @default(false) @map("mfa_enabled")
+  deletionRequestedAt   DateTime? @map("deletion_requested_at") @db.Timestamptz(3)
+  deletionScheduledFor  DateTime? @map("deletion_scheduled_for") @db.Timestamptz(3)
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 

@@ -1,5 +1,6 @@
 import { HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import type {
+  AccountDeletionDTO,
   AuthSessionResponseDTO,
   AvatarConfigDTO,
   UpdatePasswordRequestDTO,
@@ -12,6 +13,7 @@ import type {
 import { ApiException } from "../common/api-exception";
 import { VoiceRealtimeBridgeService } from "../common/voice-realtime-bridge.service";
 import {
+  ACCOUNT_DELETION_GRACE_MS,
   AUTH_RATE_LIMITS,
   AUTH_REPOSITORY,
   DEFAULT_AVATAR_CONFIG,
@@ -105,6 +107,21 @@ export function toCurrentPlayerDto(user: AuthUserRecord, now = new Date()): Curr
     restriction: activeRestriction,
     bio: user.bio ?? "",
     coverId: user.coverId ?? "cosmic-orbits",
+  };
+}
+
+export function toAccountDeletionDto(user: AuthUserRecord): AccountDeletionDTO {
+  if (user.deletionRequestedAt && user.deletionScheduledFor) {
+    return {
+      status: "scheduled_deletion",
+      requestedAtIso: user.deletionRequestedAt.toISOString(),
+      scheduledForIso: user.deletionScheduledFor.toISOString(),
+    };
+  }
+  return {
+    status: "active",
+    requestedAtIso: null,
+    scheduledForIso: null,
   };
 }
 
@@ -390,6 +407,7 @@ export class AuthService {
   getMe(auth: AuthContext): AuthSessionResponseDTO {
     return {
       user: toCurrentPlayerDto(auth.user),
+      deletion: toAccountDeletionDto(auth.user),
     };
   }
 
@@ -778,5 +796,88 @@ export class AuthService {
       userAgent: meta.userAgent,
     });
     return data;
+  }
+
+  async scheduleAccountDeletion(
+    auth: AuthContext,
+    currentPassword: string,
+    meta: RequestMeta,
+    now = new Date(),
+  ): Promise<AuthSessionResponseDTO> {
+    await this.enforceRateLimit(
+      "account_deletion",
+      auth.user.id,
+      AUTH_RATE_LIMITS.accountDeletion.limit,
+      AUTH_RATE_LIMITS.accountDeletion.windowSeconds,
+    );
+
+    const passwordHash = await this.repo.findPasswordHashByUserId(auth.user.id);
+    if (!passwordHash || !(await verifyPassword(passwordHash, currentPassword))) {
+      await this.repo.recordAuditEvent({
+        userId: auth.user.id,
+        eventType: "account_deletion_failed",
+        outcome: "failure",
+        requestId: meta.requestId,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw new ApiException({
+        status: HttpStatus.UNAUTHORIZED,
+        code: "INVALID_CREDENTIALS",
+        message: "Current password is incorrect.",
+      });
+    }
+
+    const scheduledFor = new Date(now.getTime() + ACCOUNT_DELETION_GRACE_MS);
+    const updated = await this.repo.setDeletionSchedule({
+      userId: auth.user.id,
+      requestedAt: now,
+      scheduledFor,
+      now,
+    });
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "account_deletion_scheduled",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return {
+      user: toCurrentPlayerDto(updated, now),
+      deletion: toAccountDeletionDto(updated),
+    };
+  }
+
+  async cancelAccountDeletion(
+    auth: AuthContext,
+    meta: RequestMeta,
+    now = new Date(),
+  ): Promise<AuthSessionResponseDTO> {
+    await this.enforceRateLimit(
+      "account_deletion",
+      auth.user.id,
+      AUTH_RATE_LIMITS.accountDeletion.limit,
+      AUTH_RATE_LIMITS.accountDeletion.windowSeconds,
+    );
+
+    const updated = await this.repo.setDeletionSchedule({
+      userId: auth.user.id,
+      requestedAt: null,
+      scheduledFor: null,
+      now,
+    });
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "account_deletion_cancelled",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return {
+      user: toCurrentPlayerDto(updated, now),
+      deletion: toAccountDeletionDto(updated),
+    };
   }
 }
