@@ -85,11 +85,11 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
   // Opens single /realtime Socket.IO session only when NEXT_PUBLIC_API_MODE=http.
   useRealtimeSession(!isMockMode);
 
-  // Seed mock returning party once on initial mount so the persistent ActivityBar matches the prototype.
+  // Seed mock returning party once on initial mount strictly in mock preview mode.
   useEffect(() => {
     if (seededRef.current) return;
     seededRef.current = true;
-    if (previewMode !== "new") {
+    if (isMockMode && previewMode !== "new") {
       seedMockParty(MOCK_PARTY_MEMBERS_RETURNING);
     }
   }, [previewMode, seedMockParty]);
