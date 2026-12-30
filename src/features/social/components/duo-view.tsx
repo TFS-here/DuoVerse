@@ -6,7 +6,10 @@ import { useRouter } from "next/navigation";
 import { Flame, Gamepad2, HeartHandshake, MessageSquare, Mic, MicOff, Swords, User } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { CountUp } from "@/components/shared/count-up";
+import { DuoMedallion3DDynamic } from "@/components/shared/dynamic-3d";
 import { MockNotice } from "@/components/shared/mock-notice";
+import { ScrambleTicket } from "@/components/shared/scramble-ticket";
 import { SectionHeader } from "@/components/shared/section-header";
 import { Button } from "@/components/ui/button";
 import { FriendsSubnav } from "@/features/social/components/friends-subnav";
@@ -248,9 +251,12 @@ export function DuoView() {
                     <span>{activeDuoProfile.note}</span>
                     <span aria-hidden="true" className="text-text-muted">·</span>
                     <span className="dv-ticket whitespace-nowrap rounded-[var(--radius-sm)] px-2 py-0.5 text-[11px] text-text-secondary">
-                      {activeDuoProfile.uid}
+                      <ScrambleTicket value={activeDuoProfile.uid} />
                     </span>
                   </p>
+                </div>
+                <div className="hidden sm:block">
+                  <DuoMedallion3DDynamic streakDays={displayStreakDays} size={76} />
                 </div>
               </div>
 
@@ -326,7 +332,7 @@ export function DuoView() {
                   <span>Day streak</span>
                 </div>
                 <p className="dv-mono mt-1.5 text-2xl font-semibold tracking-[-0.01em] text-text-primary">
-                  {displayStreakDays} {displayStreakDays === 1 ? "day" : "days"}
+                  <CountUp value={displayStreakDays} /> {displayStreakDays === 1 ? "day" : "days"}
                 </p>
                 <p className="mt-1 text-xs leading-4 text-text-muted">
                   Play 1 match each UTC day to keep it active.
@@ -338,8 +344,8 @@ export function DuoView() {
                   <Swords className="h-4 w-4 text-info" aria-hidden="true" />
                   <span>Matches together</span>
                 </div>
-                <p className="dv-mono mt-1.5 text-2xl font-bold text-text-primary">
-                  {liveActiveDuo ? liveActiveDuo.matchesTogether : totals.matches}
+                <p className="dv-mono mt-1.5 text-2xl font-semibold text-text-primary">
+                  <CountUp value={liveActiveDuo ? liveActiveDuo.matchesTogether : totals.matches} />
                 </p>
                 <p className="mt-1 text-xs leading-4 text-text-muted">
                   {liveActiveDuo ? "Across all playable games." : "Sample count across all playable games."}

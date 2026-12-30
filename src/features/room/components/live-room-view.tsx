@@ -13,9 +13,19 @@ import {
 import { FocusLayout } from "@/components/layouts/focus-layout";
 import { Avatar } from "@/components/shared/avatar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import {
+  FourInARowBoard3DDynamic,
+  MemoryMatchBoard3DDynamic,
+  TicTacToeBoard3DDynamic,
+} from "@/components/shared/dynamic-3d";
+import { ScrambleTicket } from "@/components/shared/scramble-ticket";
 import { StatusView } from "@/components/shared/status-view";
 import { Button } from "@/components/ui/button";
 import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import {
+  MatchCelebration,
+  MatchIntroBanner,
+} from "@/features/room/components/match-celebration";
 import { FourInARowBoard } from "@/games/four-in-a-row/components/four-in-a-row-board";
 import type { FourBoard, FourOutcome } from "@/games/four-in-a-row/engine";
 import { MemoryMatchBoard } from "@/games/memory-match/components/memory-match-board";
@@ -116,6 +126,7 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
   const [loadedCode, setLoadedCode] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [moveInFlight, setMoveInFlight] = useState(false);
+  const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const joinedSocketRoomRef = useRef<string | null>(null);
@@ -438,12 +449,12 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
   const content = (
     <div className="mx-auto max-w-[960px] space-y-5">
       {/* Room Header */}
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-xl)] bg-bg-surface p-4 sm:p-5">
+      <section className="dv-surface flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-xl)] p-4 sm:p-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-bold text-text-primary">{game.name}</h2>
-            <span className="dv-mono rounded-full bg-bg-raised px-2.5 py-0.5 text-xs font-semibold text-text-primary">
-              {liveRoom.code}
+            <h2 className="text-xl font-semibold text-text-primary">{game.name}</h2>
+            <span className="dv-ticket rounded-[var(--radius-sm)] px-2.5 py-0.5 text-xs font-medium text-text-primary">
+              <ScrambleTicket value={liveRoom.code} />
             </span>
             <span className="rounded-full border border-border-subtle px-2 py-0.5 text-xs font-medium capitalize text-text-secondary">
               {liveRoom.status}
@@ -611,9 +622,12 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
 
       {/* Countdown */}
       {liveRoom.status === "countdown" && (
-        <section className="rounded-[var(--radius-xl)] bg-bg-surface p-8 text-center">
+        <section className="dv-surface rounded-[var(--radius-xl)] p-8 text-center">
           <p className="text-sm font-medium text-text-muted">Match starting in</p>
-          <p className="dv-mono mt-2 text-5xl font-bold text-primary">
+          <p
+            key={countdownLeft ?? 3}
+            className="dv-mono dv-enter mt-2 text-5xl font-semibold text-primary"
+          >
             {countdownLeft ?? 3}
           </p>
         </section>
@@ -638,42 +652,94 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
                     ? "Your turn"
                     : `${peerSlot?.player.nickname ?? "Opponent"}'s turn`}
             </p>
-            {match.gameId === "memory-match" && match.scores && (
-              <span className="dv-mono text-xs font-semibold text-text-secondary">
-                Score: {match.scores[0]} – {match.scores[1]}
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {match.gameId === "memory-match" && match.scores && (
+                <span className="dv-mono text-xs font-semibold text-text-secondary">
+                  Score: {match.scores[0]} – {match.scores[1]}
+                </span>
+              )}
+              <div
+                role="group"
+                aria-label="Board view mode"
+                className="inline-flex rounded-[var(--radius-sm)] border border-border-subtle bg-bg-raised p-0.5"
+              >
+                {(["2d", "3d"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={viewMode === mode}
+                    onClick={() => setViewMode(mode)}
+                    className={cn(
+                      "min-h-[30px] rounded-[6px] px-2.5 text-xs font-semibold uppercase transition-colors",
+                      viewMode === mode
+                        ? "bg-[var(--cta-bg)] text-text-on-accent"
+                        : "text-text-secondary hover:text-text-primary",
+                    )}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
-          <div className="mx-auto max-w-[440px]">
-            {match.gameId === "tic-tac-toe" && (
-              <TicTacToeBoard
-                board={match.board as TttBoard}
-                outcome={mapBoardOutcome(match.outcome, liveRoom.slots)}
-                activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
-                disabled={!isMyTurn || !isPlaying || moveInFlight}
-                onSelectCell={(cell) => void emitAction({ type: "ttt_place", cell })}
-              />
-            )}
-            {match.gameId === "four-in-a-row" && (
-              <FourInARowBoard
-                board={match.board as FourBoard}
-                outcome={mapFourOutcome(match.outcome, liveRoom.slots)}
-                activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
-                lastMoveIndex={null}
-                disabled={!isMyTurn || !isPlaying || moveInFlight}
-                onSelectColumn={(col) => void emitAction({ type: "four_drop", col })}
-              />
-            )}
-            {match.gameId === "memory-match" && (
-              <MemoryMatchBoard
-                cards={match.board as PublicMemoryCard[]}
-                p1Name={liveRoom.slots[0]?.player.nickname ?? "Player 1"}
-                p2Name={liveRoom.slots[1]?.player.nickname ?? "Player 2"}
-                disabled={!isMyTurn || !isPlaying || Boolean(match.pendingMismatch) || moveInFlight}
-                onFlipCard={(index) => void emitAction({ type: "memory_flip", index })}
-              />
-            )}
+          <div className="mx-auto max-w-[490px]">
+            {match.gameId === "tic-tac-toe" &&
+              (viewMode === "3d" ? (
+                <TicTacToeBoard3DDynamic
+                  board={match.board as TttBoard}
+                  outcome={mapBoardOutcome(match.outcome, liveRoom.slots)}
+                  activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
+                  disabled={!isMyTurn || !isPlaying || moveInFlight}
+                  onSelectCell={(cell) => void emitAction({ type: "ttt_place", cell })}
+                />
+              ) : (
+                <TicTacToeBoard
+                  board={match.board as TttBoard}
+                  outcome={mapBoardOutcome(match.outcome, liveRoom.slots)}
+                  activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
+                  disabled={!isMyTurn || !isPlaying || moveInFlight}
+                  onSelectCell={(cell) => void emitAction({ type: "ttt_place", cell })}
+                />
+              ))}
+            {match.gameId === "four-in-a-row" &&
+              (viewMode === "3d" ? (
+                <FourInARowBoard3DDynamic
+                  board={match.board as FourBoard}
+                  outcome={mapFourOutcome(match.outcome, liveRoom.slots)}
+                  activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
+                  lastMoveIndex={null}
+                  disabled={!isMyTurn || !isPlaying || moveInFlight}
+                  onSelectColumn={(col) => void emitAction({ type: "four_drop", col })}
+                />
+              ) : (
+                <FourInARowBoard
+                  board={match.board as FourBoard}
+                  outcome={mapFourOutcome(match.outcome, liveRoom.slots)}
+                  activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
+                  lastMoveIndex={null}
+                  disabled={!isMyTurn || !isPlaying || moveInFlight}
+                  onSelectColumn={(col) => void emitAction({ type: "four_drop", col })}
+                />
+              ))}
+            {match.gameId === "memory-match" &&
+              (viewMode === "3d" ? (
+                <MemoryMatchBoard3DDynamic
+                  cards={match.board as PublicMemoryCard[]}
+                  p1Name={liveRoom.slots[0]?.player.nickname ?? "Player 1"}
+                  p2Name={liveRoom.slots[1]?.player.nickname ?? "Player 2"}
+                  disabled={!isMyTurn || !isPlaying || Boolean(match.pendingMismatch) || moveInFlight}
+                  onFlipCard={(index) => void emitAction({ type: "memory_flip", index })}
+                />
+              ) : (
+                <MemoryMatchBoard
+                  cards={match.board as PublicMemoryCard[]}
+                  p1Name={liveRoom.slots[0]?.player.nickname ?? "Player 1"}
+                  p2Name={liveRoom.slots[1]?.player.nickname ?? "Player 2"}
+                  disabled={!isMyTurn || !isPlaying || Boolean(match.pendingMismatch) || moveInFlight}
+                  onFlipCard={(index) => void emitAction({ type: "memory_flip", index })}
+                />
+              ))}
           </div>
 
           {liveRoom.status === "result" && (
@@ -715,6 +781,35 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
           </div>
         )}
       </section>
+
+      <MatchIntroBanner
+        matchKey={isPlaying && match ? `intro-${match.id}` : null}
+        p1Name={liveRoom.slots[0]?.player.nickname ?? "Player 1"}
+        p2Name={liveRoom.slots[1]?.player.nickname ?? "Player 2"}
+        gameName={game.name}
+      />
+
+      <MatchCelebration
+        celebrateKey={liveRoom.status === "result" && match?.outcome ? `res-${match.id}` : null}
+        outcome={
+          match?.outcome
+            ? match.outcome.type === "draw"
+              ? "draw"
+              : match.outcome.type === "void"
+                ? "void"
+                : match.outcome.winnerUid === selfUid
+                  ? "win"
+                  : "loss"
+            : null
+        }
+        winnerLabel={
+          match?.outcome && (match.outcome.type === "win" || match.outcome.type === "forfeit")
+            ? match.outcome.winnerUid === selfUid
+              ? "You"
+              : (peerSlot?.player.nickname ?? "Opponent")
+            : undefined
+        }
+      />
 
       <ConfirmDialog
         open={confirmLeaveOpen}

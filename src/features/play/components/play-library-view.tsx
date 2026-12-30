@@ -1,21 +1,74 @@
 "use client";
 
 import Link from "next/link";
-import { useState, ViewTransition } from "react";
+import { useRef, useState, ViewTransition } from "react";
 import { motion } from "framer-motion";
 import { EmptyState } from "@/components/shared/empty-state";
 import { GameArt } from "@/components/shared/game-art";
+import { TiltCard } from "@/components/shared/tilt-card";
 import {
   GAME_CATEGORIES,
   getGamesByCategory,
 } from "@/games/registry";
 import { isMockMode } from "@/lib/env";
+import {
+  ensureGsapPlugins,
+  Flip,
+  gsap,
+  isMotionReduced,
+  useGSAP,
+} from "@/lib/motion/gsap-client";
 import type { GameCategory } from "@/types";
 import { cn } from "@/lib/utils/cn";
 
 export function PlayLibraryView() {
   const [category, setCategory] = useState<"all" | GameCategory>("all");
+  const gridRef = useRef<HTMLDivElement>(null);
+  const flipStateRef = useRef<Flip.FlipState | null>(null);
   const games = getGamesByCategory(category);
+
+  const handleCategoryChange = (next: "all" | GameCategory) => {
+    if (next === category) return;
+    ensureGsapPlugins();
+    if (!isMotionReduced() && gridRef.current) {
+      const items = gridRef.current.querySelectorAll<HTMLElement>("[data-flip-card]");
+      if (items.length > 0) {
+        flipStateRef.current = Flip.getState(items);
+      }
+    }
+    setCategory(next);
+  };
+
+  useGSAP(
+    () => {
+      ensureGsapPlugins();
+      const state = flipStateRef.current;
+      flipStateRef.current = null;
+      if (!state || isMotionReduced() || !gridRef.current) return;
+
+      Flip.from(state, {
+        duration: 0.42,
+        ease: "power3.out",
+        absolute: true,
+        scale: true,
+        stagger: 0.03,
+        onEnter: (els) =>
+          gsap.fromTo(
+            els,
+            { opacity: 0, scale: 0.92, y: 12 },
+            { opacity: 1, scale: 1, y: 0, duration: 0.32, ease: "power3.out" },
+          ),
+        onLeave: (els) =>
+          gsap.to(els, {
+            opacity: 0,
+            scale: 0.92,
+            duration: 0.2,
+            ease: "power2.in",
+          }),
+      });
+    },
+    { dependencies: [category], scope: gridRef },
+  );
 
   return (
     <div className="mx-auto max-w-[1200px] space-y-6">
@@ -31,7 +84,7 @@ export function PlayLibraryView() {
               key={chip.id}
               type="button"
               aria-pressed={active}
-              onClick={() => setCategory(chip.id)}
+              onClick={() => handleCategoryChange(chip.id)}
               className={cn(
                 "relative min-h-[38px] rounded-[var(--radius-sm)] px-4 text-sm font-medium transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)]",
                 active ? "text-text-on-accent" : "text-text-secondary hover:text-text-primary",
@@ -54,7 +107,10 @@ export function PlayLibraryView() {
       {games.length === 0 ? (
         <EmptyState message="No games match this category yet." />
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+        <div
+          ref={gridRef}
+          className="relative grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4"
+        >
           {games.map((game) => {
             const isComingSoon = game.status === "coming_soon";
 
@@ -78,7 +134,8 @@ export function PlayLibraryView() {
                     {game.status === "coming_soon" && (
                       <span className="text-text-muted">Coming soon</span>
                     )}
-                    {(game.status === "playable" || (game.status === "preview_only" && !isMockMode)) && (
+                    {(game.status === "playable" ||
+                      (game.status === "preview_only" && !isMockMode)) && (
                       <span className="inline-flex items-center gap-1.5 text-success">
                         <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />
                         Playable
@@ -96,6 +153,8 @@ export function PlayLibraryView() {
               return (
                 <article
                   key={game.id}
+                  data-flip-card
+                  data-flip-id={game.id}
                   aria-label={`${game.name} — Coming soon`}
                   className="dv-surface overflow-hidden rounded-[var(--radius-lg)] opacity-75"
                 >
@@ -105,14 +164,15 @@ export function PlayLibraryView() {
             }
 
             return (
-              <Link
-                key={game.id}
-                href={game.detailRoute}
-                transitionTypes={["nav-forward"]}
-                className="dv-surface dv-card-interactive block overflow-hidden rounded-[var(--radius-lg)] active:scale-[0.98]"
-              >
-                {cardInner}
-              </Link>
+              <TiltCard key={game.id} data-flip-card data-flip-id={game.id} className="rounded-[var(--radius-lg)]">
+                <Link
+                  href={game.detailRoute}
+                  transitionTypes={["nav-forward"]}
+                  className="dv-surface dv-card-interactive block overflow-hidden rounded-[var(--radius-lg)] active:scale-[0.98]"
+                >
+                  {cardInner}
+                </Link>
+              </TiltCard>
             );
           })}
         </div>

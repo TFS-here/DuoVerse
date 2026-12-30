@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ChevronRight, Copy, LogOut, Palette, Pencil, Settings, SlidersHorizontal, Trophy } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
+import { PlayerToken3DDynamic } from "@/components/shared/dynamic-3d";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ErrorState } from "@/components/shared/error-state";
 import { MockNotice } from "@/components/shared/mock-notice";
@@ -156,41 +157,44 @@ export function PlayerProfileView() {
             </div>
           </div>
 
-          <div className="mt-4">
-            <h2 className="text-[22px] font-semibold leading-7 tracking-[-0.015em] text-text-primary sm:text-[26px] sm:leading-8">
-              {nickname}
-            </h2>
+          <div className="mt-4 flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-[22px] font-semibold leading-7 tracking-[-0.015em] text-text-primary sm:text-[26px] sm:leading-8">
+                {nickname}
+              </h2>
 
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <span className="dv-ticket rounded-[var(--radius-sm)] px-2.5 py-0.5 text-xs font-medium text-text-secondary">
-                {uid}
-              </span>
-              <Button size="sm" variant="ghost" onClick={handleCopyUid} aria-label="Copy player ID">
-                <Copy className="h-4 w-4" aria-hidden="true" />
-                Copy
-              </Button>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="dv-ticket rounded-[var(--radius-sm)] px-2.5 py-0.5 text-xs font-medium text-text-secondary">
+                  {uid}
+                </span>
+                <Button size="sm" variant="ghost" onClick={handleCopyUid} aria-label="Copy player ID">
+                  <Copy className="h-4 w-4" aria-hidden="true" />
+                  Copy
+                </Button>
+              </div>
             </div>
-
-            <XpBar level={level} xp={xp} className="mt-3" />
-
-            {bio ? (
-              <p className="mt-4 max-w-[640px] text-sm leading-6 text-text-secondary sm:text-base">
-                {bio}
-              </p>
-            ) : isMockMode ? (
-              <p className="mt-4 text-sm italic text-text-muted">
-                No bio yet —{" "}
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(true)}
-                  className="font-semibold not-italic text-primary hover:underline"
-                >
-                  add one
-                </button>
-                .
-              </p>
-            ) : null}
+            <PlayerToken3DDynamic outfitColor={avatar.outfit} size={56} />
           </div>
+
+          <XpBar level={level} xp={xp} className="mt-3" />
+
+          {bio ? (
+            <p className="mt-4 max-w-[640px] text-sm leading-6 text-text-secondary sm:text-base">
+              {bio}
+            </p>
+          ) : isMockMode ? (
+            <p className="mt-4 text-sm italic text-text-muted">
+              No bio yet —{" "}
+              <button
+                type="button"
+                onClick={() => setEditOpen(true)}
+                className="font-semibold not-italic text-primary hover:underline"
+              >
+                add one
+              </button>
+              .
+            </p>
+          ) : null}
         </div>
       </section>
 

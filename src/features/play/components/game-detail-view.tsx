@@ -6,8 +6,10 @@ import { useEffect, useState, ViewTransition } from "react";
 import { ArrowLeft, Hash, Loader2, Plus, Search, X } from "lucide-react";
 import type { MatchmakingQueueStatusDTO } from "@duoverse/contracts";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { CountUp } from "@/components/shared/count-up";
+import { GameOrbitPreview3DDynamic } from "@/components/shared/dynamic-3d";
 import { EmptyState } from "@/components/shared/empty-state";
-import { GameArt } from "@/components/shared/game-art";
+import { MagneticButton } from "@/components/shared/magnetic-button";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
 import { StatusView } from "@/components/shared/status-view";
@@ -191,7 +193,7 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
 
       <section className="dv-surface grid overflow-hidden rounded-[var(--radius-xl)] sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
         <ViewTransition name={`game-art-${game.id}`} share="dv-vt-morph" default="none">
-          <GameArt gameId={game.artKey} className="h-full" />
+          <GameOrbitPreview3DDynamic gameId={game.artKey} className="h-full" />
         </ViewTransition>
         <div className="flex flex-col justify-center p-5 sm:p-7">
           <span className="dv-mono text-xs text-text-muted">
@@ -212,10 +214,12 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
           )}
 
           <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:gap-3">
-            <Button size="lg" className="w-full sm:w-auto" onClick={handleCreateRoom}>
-              <Plus className="h-5 w-5" aria-hidden="true" />
-              Create room
-            </Button>
+            <MagneticButton className="w-full sm:w-auto">
+              <Button size="lg" className="w-full sm:w-auto" onClick={handleCreateRoom}>
+                <Plus className="h-5 w-5" aria-hidden="true" />
+                Create room
+              </Button>
+            </MagneticButton>
             {!isMockMode &&
               (isSearchingThisGame ? (
                 <Button
@@ -271,23 +275,23 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
         {!gameStats ? (
           <EmptyState message="No matches yet. Finish a match to start tracking your record." />
         ) : (
-          <div className="grid grid-cols-3 gap-3 rounded-[var(--radius-lg)] bg-bg-surface p-4 text-center sm:p-5">
-            <div className="rounded-[var(--radius-md)] bg-bg-raised p-3">
+          <div className="dv-surface grid grid-cols-3 gap-3 rounded-[var(--radius-lg)] p-4 text-center sm:p-5">
+            <div className="dv-surface-raised rounded-[var(--radius-md)] p-3">
               <span className="block text-xs font-medium text-text-muted">Wins</span>
               <b className="dv-mono mt-1 block text-2xl font-semibold text-success">
-                {gameStats.wins}
+                <CountUp value={gameStats.wins} />
               </b>
             </div>
-            <div className="rounded-[var(--radius-md)] bg-bg-raised p-3">
+            <div className="dv-surface-raised rounded-[var(--radius-md)] p-3">
               <span className="block text-xs font-medium text-text-muted">Draws</span>
               <b className="dv-mono mt-1 block text-2xl font-semibold text-text-primary">
-                {gameStats.draws}
+                <CountUp value={gameStats.draws} />
               </b>
             </div>
-            <div className="rounded-[var(--radius-md)] bg-bg-raised p-3">
+            <div className="dv-surface-raised rounded-[var(--radius-md)] p-3">
               <span className="block text-xs font-medium text-text-muted">Losses</span>
               <b className="dv-mono mt-1 block text-2xl font-semibold text-text-secondary">
-                {gameStats.losses}
+                <CountUp value={gameStats.losses} />
               </b>
             </div>
           </div>

@@ -222,10 +222,10 @@
 
 .dv-hero-orbit {
   position: absolute;
-  right: 8px;
-  top: 8px;
-  width: 240px;
-  height: 194px;
+  right: -10px;
+  top: -2px;
+  width: 224px;
+  height: 182px;
   display: none;
   pointer-events: none;
 }
