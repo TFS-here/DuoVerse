@@ -7,6 +7,7 @@ import { Flame, Gamepad2, HeartHandshake, MessageSquare, Mic, MicOff, Swords, Us
 import { Avatar } from "@/components/shared/avatar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { CountUp } from "@/components/shared/count-up";
+import { DuoMedallion3DDynamic } from "@/components/shared/dynamic-3d";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { ScrambleTicket } from "@/components/shared/scramble-ticket";
 import { SectionHeader } from "@/components/shared/section-header";
@@ -253,6 +254,9 @@ export function DuoView() {
                       <ScrambleTicket value={activeDuoProfile.uid} />
                     </span>
                   </p>
+                </div>
+                <div className="hidden sm:block">
+                  <DuoMedallion3DDynamic streakDays={displayStreakDays} size={76} />
                 </div>
               </div>
 

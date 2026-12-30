@@ -7,8 +7,8 @@ import { ArrowLeft, Hash, Loader2, Plus, Search, X } from "lucide-react";
 import type { MatchmakingQueueStatusDTO } from "@duoverse/contracts";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { CountUp } from "@/components/shared/count-up";
+import { GameOrbitPreview3DDynamic } from "@/components/shared/dynamic-3d";
 import { EmptyState } from "@/components/shared/empty-state";
-import { GameArt } from "@/components/shared/game-art";
 import { MagneticButton } from "@/components/shared/magnetic-button";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
@@ -193,7 +193,7 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
 
       <section className="dv-surface grid overflow-hidden rounded-[var(--radius-xl)] sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
         <ViewTransition name={`game-art-${game.id}`} share="dv-vt-morph" default="none">
-          <GameArt gameId={game.artKey} className="h-full" />
+          <GameOrbitPreview3DDynamic gameId={game.artKey} className="h-full" />
         </ViewTransition>
         <div className="flex flex-col justify-center p-5 sm:p-7">
           <span className="dv-mono text-xs text-text-muted">

@@ -13,6 +13,11 @@ import {
 } from "lucide-react";
 import { FocusLayout } from "@/components/layouts/focus-layout";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import {
+  FourInARowBoard3DDynamic,
+  MemoryMatchBoard3DDynamic,
+  TicTacToeBoard3DDynamic,
+} from "@/components/shared/dynamic-3d";
 import { MatchPlate } from "@/components/shared/match-plate";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { PlayerSlot } from "@/components/shared/player-slot";
@@ -111,6 +116,7 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
 
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
   const [turnSeconds, setTurnSeconds] = useState(30);
   const [politeAlert, setPoliteAlert] = useState("");
   const announcedTenRef = useRef<string>("");
@@ -490,13 +496,39 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
             />
           </div>
 
-          <div
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            className="text-center font-display text-[22px] font-bold leading-7 text-text-primary sm:text-[26px] sm:leading-8"
-          >
-            {statusHeadline}
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="text-center font-display text-[22px] font-bold leading-7 text-text-primary sm:text-[26px] sm:leading-8"
+            >
+              {statusHeadline}
+            </div>
+            {status !== "countdown" && (
+              <div
+                role="group"
+                aria-label="Board view mode"
+                className="inline-flex rounded-[var(--radius-sm)] border border-border-subtle bg-bg-raised p-0.5"
+              >
+                {(["2d", "3d"] as const).map((nextMode) => (
+                  <button
+                    key={nextMode}
+                    type="button"
+                    aria-pressed={viewMode === nextMode}
+                    onClick={() => setViewMode(nextMode)}
+                    className={cn(
+                      "min-h-[30px] rounded-[6px] px-2.5 text-xs font-semibold uppercase transition-colors",
+                      viewMode === nextMode
+                        ? "bg-[var(--cta-bg)] text-text-on-accent"
+                        : "text-text-secondary hover:text-text-primary",
+                    )}
+                  >
+                    {nextMode}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           {politeAlert && (
             <span className="sr-only" aria-live="polite" aria-atomic="true">
@@ -522,21 +554,50 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
               </Button>
             </div>
           ) : gameId === "four-in-a-row" ? (
-            <FourInARowBoard
-              board={fourState.board}
-              outcome={fourState.outcome}
-              activeSeat={fourState.turn}
-              lastMoveIndex={fourState.lastMoveIndex}
-              disabled={!canHumanAct}
-              onSelectColumn={handleFourColumn}
-            />
+            viewMode === "3d" ? (
+              <FourInARowBoard3DDynamic
+                board={fourState.board}
+                outcome={fourState.outcome}
+                activeSeat={fourState.turn}
+                lastMoveIndex={fourState.lastMoveIndex}
+                disabled={!canHumanAct}
+                onSelectColumn={handleFourColumn}
+              />
+            ) : (
+              <FourInARowBoard
+                board={fourState.board}
+                outcome={fourState.outcome}
+                activeSeat={fourState.turn}
+                lastMoveIndex={fourState.lastMoveIndex}
+                disabled={!canHumanAct}
+                onSelectColumn={handleFourColumn}
+              />
+            )
           ) : gameId === "memory-match" ? (
-            <MemoryMatchBoard
-              cards={projectPublicCards(memoryState)}
-              p1Name={hostPlayer.nickname}
-              p2Name={opponentPlayer.nickname}
-              disabled={!canHumanAct || memoryState.pendingMismatch}
-              onFlipCard={handleMemoryFlip}
+            viewMode === "3d" ? (
+              <MemoryMatchBoard3DDynamic
+                cards={projectPublicCards(memoryState)}
+                p1Name={hostPlayer.nickname}
+                p2Name={opponentPlayer.nickname}
+                disabled={!canHumanAct || memoryState.pendingMismatch}
+                onFlipCard={handleMemoryFlip}
+              />
+            ) : (
+              <MemoryMatchBoard
+                cards={projectPublicCards(memoryState)}
+                p1Name={hostPlayer.nickname}
+                p2Name={opponentPlayer.nickname}
+                disabled={!canHumanAct || memoryState.pendingMismatch}
+                onFlipCard={handleMemoryFlip}
+              />
+            )
+          ) : viewMode === "3d" ? (
+            <TicTacToeBoard3DDynamic
+              board={tttState.board}
+              outcome={tttState.outcome}
+              activeSeat={tttState.turn}
+              disabled={!canHumanAct}
+              onSelectCell={handleTttCell}
             />
           ) : (
             <TicTacToeBoard

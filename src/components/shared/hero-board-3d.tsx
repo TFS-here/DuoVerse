@@ -1,379 +1,298 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import * as THREE from "three";
-import { isMotionReduced } from "@/lib/motion/gsap-client";
+import { Canvas3DHost, type SceneBuildContext } from "@/components/shared/canvas-3d-host";
+import {
+  buildFourRackMesh,
+  buildOPiece,
+  buildTabletopCard,
+  buildXPiece,
+} from "@/lib/3d/geometries";
+import { createTabletopMaterials } from "@/lib/3d/materials";
+import { ensureGsapPlugins, gsap, isMotionReduced, useGSAP } from "@/lib/motion/gsap-client";
 import { cn } from "@/lib/utils/cn";
-
-/**
- * Builds a subtle procedural matte-slate bump/roughness canvas texture
- * so the 3D obsidian board feels carved from real stone with zero network fetch.
- */
-function createSlateTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.fillStyle = "#22262f";
-    ctx.fillRect(0, 0, size, size);
-    const img = ctx.getImageData(0, 0, size, size);
-    let seed = 4219;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    for (let i = 0; i < img.data.length; i += 4) {
-      const grain = Math.floor((rand() - 0.5) * 26);
-      img.data[i] = Math.min(255, Math.max(0, 34 + grain));
-      img.data[i + 1] = Math.min(255, Math.max(0, 38 + grain));
-      img.data[i + 2] = Math.min(255, Math.max(0, 47 + grain));
-      img.data[i + 3] = 255;
-    }
-    ctx.putImageData(img, 0, 0);
-
-    // Subtle hairline mineral veins
-    ctx.strokeStyle = "rgba(244,242,236,0.06)";
-    ctx.lineWidth = 1;
-    for (let v = 0; v < 5; v++) {
-      ctx.beginPath();
-      ctx.moveTo(0, v * 52 + rand() * 20);
-      ctx.bezierCurveTo(
-        80,
-        v * 52 + (rand() - 0.5) * 35,
-        175,
-        v * 52 + (rand() - 0.5) * 35,
-        size,
-        v * 52 + rand() * 25,
-      );
-      ctx.stroke();
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function buildXMesh(material: THREE.Material): THREE.Group {
-  const group = new THREE.Group();
-  const barGeo = new THREE.BoxGeometry(0.92, 0.14, 0.18);
-  const a = new THREE.Mesh(barGeo, material);
-  a.rotation.y = Math.PI / 4;
-  a.castShadow = true;
-  a.receiveShadow = true;
-  const b = new THREE.Mesh(barGeo, material);
-  b.rotation.y = -Math.PI / 4;
-  b.castShadow = true;
-  b.receiveShadow = true;
-  group.add(a, b);
-  return group;
-}
-
-function buildOMesh(material: THREE.Material): THREE.Mesh {
-  const geo = new THREE.TorusGeometry(0.32, 0.105, 18, 42);
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.rotation.x = Math.PI / 2;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
 
 interface HeroBoard3DProps {
   className?: string;
 }
 
 /**
- * Interactive Three.js r188 Midnight Tabletop obsidian Tic Tac Toe sculpture.
- * - Falls back cleanly to the static studio photo if WebGL is unavailable or reduced motion is active.
- * - Follows pointer inertia with heavy stone damping; click triggers a gentle piece wave.
- * - Full resource disposal + forceContextLoss() on unmount.
+ * Upgraded Midnight Tabletop 3D Diorama for Landing Hero:
+ * - Center: carved obsidian Tic Tac Toe board with corner-to-corner teal × and brass O rings
+ * - Back-left: machined vertical Four in a Row rack
+ * - Front-right: fanned matte slate & ivory Memory Match cards
+ * - Pointer parallax inertia, click wave ripple, and GSAP ScrollTrigger camera orbit scrub
  */
 export function HeroBoard3D({ className }: HeroBoard3DProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [fallbackToPhoto, setFallbackToPhoto] = useState<boolean>(() => isMotionReduced());
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const scrollProgressRef = useRef(0);
 
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container || fallbackToPhoto) return;
-
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: true,
-        powerPreference: "high-performance",
+  useGSAP(
+    () => {
+      ensureGsapPlugins();
+      if (isMotionReduced() || !wrapperRef.current) return;
+      const proxy = { p: 0 };
+      gsap.to(proxy, {
+        p: 1,
+        ease: "none",
+        scrollTrigger: {
+          trigger: wrapperRef.current,
+          start: "top top",
+          end: "bottom+=260 top",
+          scrub: 0.75,
+        },
+        onUpdate: () => {
+          scrollProgressRef.current = proxy.p;
+        },
       });
-    } catch {
-      const id = window.requestAnimationFrame(() => setFallbackToPhoto(true));
-      return () => window.cancelAnimationFrame(id);
+    },
+    { scope: wrapperRef },
+  );
+
+  const buildScene = useCallback(({ scene, camera, container, quality }: SceneBuildContext) => {
+    camera.fov = 31;
+    camera.position.set(0.0, 6.8, 9.2);
+    camera.lookAt(0.0, -0.1, 0.05);
+    camera.updateProjectionMatrix();
+
+    // Warm desk-lamp key light + cool teal rim + soft front fill for slate grain
+    scene.add(new THREE.AmbientLight(0xd9dee8, 0.48));
+
+    const keyLight = new THREE.DirectionalLight(0xffe1ba, 2.8);
+    keyLight.position.set(5, 6.8, 4.2);
+    if (quality.enableShadows) {
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.camera.left = -5.5;
+      keyLight.shadow.camera.right = 5.5;
+      keyLight.shadow.camera.top = 5.5;
+      keyLight.shadow.camera.bottom = -5.5;
+      keyLight.shadow.camera.near = 1;
+      keyLight.shadow.camera.far = 20;
+      keyLight.shadow.normalBias = 0.025;
+      keyLight.shadow.bias = -0.0002;
+      keyLight.shadow.autoUpdate = false;
+      keyLight.shadow.needsUpdate = true;
     }
-
-    const width = Math.max(1, container.clientWidth);
-    const height = Math.max(1, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-
-    const canvas = renderer.domElement;
-    canvas.setAttribute("aria-hidden", "true");
-    canvas.className = "block h-full w-full cursor-grab active:cursor-grabbing";
-    container.innerHTML = "";
-    container.appendChild(canvas);
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(32, width / height, 0.1, 40);
-    camera.position.set(0, 6.2, 7.6);
-    camera.lookAt(0, -0.05, 0);
-
-    // Warm desk-lamp key light + cool ambient fill + subtle brass rim
-    const ambient = new THREE.AmbientLight(0xd9dee8, 0.52);
-    scene.add(ambient);
-
-    const keyLight = new THREE.DirectionalLight(0xffe1ba, 2.75);
-    keyLight.position.set(4.5, 6.2, 3.8);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.near = 1;
-    keyLight.shadow.camera.far = 18;
-    keyLight.shadow.bias = -0.0005;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x4dd0c4, 1.05);
-    rimLight.position.set(-4.8, 2.8, -3.5);
+    const fillLight = new THREE.DirectionalLight(0xdde4ee, 0.72);
+    fillLight.position.set(-1.5, 3.8, 6.5);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0x4dd0c4, 1.0);
+    rimLight.position.set(-5.2, 3.2, -3.5);
     scene.add(rimLight);
 
-    const fillWarm = new THREE.PointLight(0xf0a44d, 4.2, 14, 2);
-    fillWarm.position.set(2.8, 2.4, -2.1);
-    scene.add(fillWarm);
+    const mats = createTabletopMaterials();
+    const diorama = new THREE.Group();
+    diorama.rotation.set(0.06, -0.14, 0);
+    scene.add(diorama);
 
-    // Board root group for smooth pointer parallax tilt (angles ±45° X bars cleanly off-axis)
-    const boardGroup = new THREE.Group();
-    boardGroup.rotation.set(0.06, -0.34, 0);
-    scene.add(boardGroup);
+    // Contact shadow plane (keeps standard/mobile tier crisp without dynamic shadow maps)
+    const shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.2, 6.4),
+      new THREE.MeshBasicMaterial({
+        map: mats.contactShadowTexture,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.65,
+      }),
+    );
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.y = -0.38;
+    shadowPlane.matrixAutoUpdate = false;
+    shadowPlane.updateMatrix();
+    diorama.add(shadowPlane);
 
-    const slateTex = createSlateTexture();
-    const slateMat = new THREE.MeshStandardMaterial({
-      map: slateTex,
-      bumpMap: slateTex,
-      bumpScale: 0.025,
-      color: 0x242832,
-      roughness: 0.72,
-      metalness: 0.18,
-    });
-    const grooveMat = new THREE.MeshStandardMaterial({
-      color: 0x0f1217,
-      roughness: 0.85,
-      metalness: 0.1,
-    });
-    const tealMat = new THREE.MeshStandardMaterial({
-      color: 0x4dd0c4,
-      roughness: 0.26,
-      metalness: 0.58,
-      emissive: 0x0d3a36,
-      emissiveIntensity: 0.28,
-    });
-    const brassMat = new THREE.MeshStandardMaterial({
-      color: 0xf0a44d,
-      roughness: 0.24,
-      metalness: 0.84,
-      emissive: 0x3b2205,
-      emissiveIntensity: 0.22,
-    });
+    // 1. Center: Obsidian Tic Tac Toe slab
+    const tttGroup = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.3, 3.45), mats.slate);
+    base.position.y = -0.15;
+    base.castShadow = quality.enableShadows;
+    base.receiveShadow = true;
+    base.matrixAutoUpdate = false;
+    base.updateMatrix();
+    tttGroup.add(base);
 
-    // Main obsidian slab
-    const baseGeo = new THREE.BoxGeometry(3.85, 0.34, 3.85);
-    const baseMesh = new THREE.Mesh(baseGeo, slateMat);
-    baseMesh.position.y = -0.17;
-    baseMesh.receiveShadow = true;
-    baseMesh.castShadow = true;
-    boardGroup.add(baseMesh);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(3.52, 0.04, 3.52), mats.brass);
+    trim.position.y = -0.3;
+    trim.matrixAutoUpdate = false;
+    trim.updateMatrix();
+    tttGroup.add(trim);
 
-    // Brass bottom chamfer strip
-    const trimGeo = new THREE.BoxGeometry(3.92, 0.045, 3.92);
-    const trimMesh = new THREE.Mesh(trimGeo, brassMat);
-    trimMesh.position.y = -0.34;
-    boardGroup.add(trimMesh);
-
-    // 9 slightly recessed wells (winning diagonal tiles catch soft teal bounce light)
-    const tileGeo = new THREE.BoxGeometry(1.06, 0.06, 1.06);
-    const winTileMat = new THREE.MeshStandardMaterial({
-      color: 0x16292a,
-      roughness: 0.7,
-      metalness: 0.25,
-      emissive: 0x4dd0c4,
-      emissiveIntensity: 0.18,
-    });
-    const spacing = 1.18;
+    const spacing = 1.06;
+    const tileGeo = new THREE.BoxGeometry(0.95, 0.055, 0.95);
     for (let r = -1; r <= 1; r++) {
       for (let c = -1; c <= 1; c++) {
-        const isWinTile = r === c;
-        const tile = new THREE.Mesh(tileGeo, isWinTile ? winTileMat : grooveMat);
+        const tile = new THREE.Mesh(tileGeo, r === c ? mats.winTile : mats.groove);
         tile.position.set(c * spacing, 0.005, r * spacing);
         tile.receiveShadow = true;
-        boardGroup.add(tile);
+        tile.matrixAutoUpdate = false;
+        tile.updateMatrix();
+        tttGroup.add(tile);
       }
     }
 
-    // Winning diagonal of teal X pieces + two brushed-brass O rings
     const pieceTargets: Array<{ obj: THREE.Object3D; baseY: number; phase: number }> = [];
-    const xCoords: Array<[number, number]> = [
-      [-1, -1],
-      [0, 0],
-      [1, 1],
-    ];
-    xCoords.forEach(([c, r], idx) => {
-      const piece = buildXMesh(tealMat);
-      piece.position.set(c * spacing, 0.14, r * spacing);
-      boardGroup.add(piece);
-      pieceTargets.push({ obj: piece, baseY: 0.14, phase: idx * 0.45 });
+    (
+      [
+        [-1, -1],
+        [0, 0],
+        [1, 1],
+      ] as Array<[number, number]>
+    ).forEach(([c, r], idx) => {
+      const piece = buildXPiece(mats.tealCeramic, 0.84, 0.13, 0.135, quality.enableShadows);
+      piece.position.set(c * spacing, 0.125, r * spacing);
+      tttGroup.add(piece);
+      pieceTargets.push({ obj: piece, baseY: 0.125, phase: idx * 0.45 });
     });
 
-    const oCoords: Array<[number, number]> = [
-      [1, -1],
-      [-1, 1],
-    ];
-    oCoords.forEach(([c, r], idx) => {
-      const ring = buildOMesh(brassMat);
-      ring.position.set(c * spacing, 0.14, r * spacing);
-      boardGroup.add(ring);
-      pieceTargets.push({ obj: ring, baseY: 0.14, phase: (idx + 3) * 0.45 });
+    (
+      [
+        [1, -1],
+        [-1, 1],
+      ] as Array<[number, number]>
+    ).forEach(([c, r], idx) => {
+      const ring = buildOPiece(mats.brass, 0.28, 0.09, quality.enableShadows);
+      ring.position.set(c * spacing, 0.125, r * spacing);
+      tttGroup.add(ring);
+      pieceTargets.push({ obj: ring, baseY: 0.125, phase: (idx + 3) * 0.45 });
     });
+    diorama.add(tttGroup);
 
-    // Subtle floating brass/teal ambient motes (minimal — 18 tiny particles for depth)
-    const moteCount = 18;
-    const motePositions = new Float32Array(moteCount * 3);
-    for (let i = 0; i < moteCount; i++) {
-      motePositions[i * 3] = (Math.sin(i * 12.7) * 0.5) * 6.5;
-      motePositions[i * 3 + 1] = 0.3 + ((i * 0.37) % 2.4);
-      motePositions[i * 3 + 2] = (Math.cos(i * 9.3) * 0.5) * 5.2;
+    // 2. Back-left: Mini vertical machined Four in a Row rack
+    const rack = buildFourRackMesh(mats, {
+      cols: 4,
+      rows: 3,
+      castShadow: quality.enableShadows,
+    });
+    rack.position.set(-2.55, -0.35, -1.95);
+    rack.rotation.y = 0.36;
+    rack.scale.setScalar(0.86);
+    diorama.add(rack);
+
+    // 3. Front-right: Fanned Memory Match cards (clear of slab corner)
+    const cardA = buildTabletopCard(mats, false, quality.enableShadows);
+    cardA.position.set(2.52, -0.32, 1.55);
+    cardA.rotation.y = -0.28;
+    diorama.add(cardA);
+
+    const cardB = buildTabletopCard(mats, true, quality.enableShadows);
+    cardB.position.set(3.02, -0.24, 1.32);
+    cardB.rotation.set(0, 0.18, 0.04);
+    diorama.add(cardB);
+    pieceTargets.push({ obj: cardB, baseY: -0.24, phase: 2.2 });
+
+    // Subtle floating brass ambient motes (high tier only)
+    let motes: THREE.Points | null = null;
+    if (quality.enableParticles) {
+      const count = 18;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = Math.sin(i * 12.7) * 3.4;
+        positions[i * 3 + 1] = 0.25 + ((i * 0.37) % 2.4);
+        positions[i * 3 + 2] = Math.cos(i * 9.3) * 2.8;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({
+        color: 0xf0a44d,
+        size: 0.048,
+        transparent: true,
+        opacity: 0.44,
+        sizeAttenuation: true,
+      });
+      motes = new THREE.Points(geo, mat);
+      scene.add(motes);
     }
-    const moteGeo = new THREE.BufferGeometry();
-    moteGeo.setAttribute("position", new THREE.BufferAttribute(motePositions, 3));
-    const moteMat = new THREE.PointsMaterial({
-      color: 0xf0a44d,
-      size: 0.045,
-      transparent: true,
-      opacity: 0.45,
-      sizeAttenuation: true,
-    });
-    const motes = new THREE.Points(moteGeo, moteMat);
-    scene.add(motes);
 
-    // Pointer tracking + click wave
     let targetRotX = 0.06;
-    let targetRotY = -0.34;
+    let targetRotY = -0.14;
     let waveStart = -10;
-    const timer = new THREE.Timer();
-    timer.connect(document);
+    let lastElapsed = 0;
 
     const onPointerMove = (e: PointerEvent) => {
       const rect = container.getBoundingClientRect();
       const nx = ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2;
       const ny = ((e.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 2;
-      targetRotY = -0.34 + nx * 0.28;
-      targetRotX = 0.06 + ny * 0.14;
+      targetRotY = -0.14 + nx * 0.22;
+      targetRotX = 0.06 + ny * 0.12;
     };
 
     const onPointerLeave = () => {
       targetRotX = 0.06;
-      targetRotY = -0.34;
+      targetRotY = -0.14;
     };
 
     const onPointerDown = () => {
-      waveStart = timer.getElapsed();
+      waveStart = lastElapsed;
     };
 
     container.addEventListener("pointermove", onPointerMove, { passive: true });
     container.addEventListener("pointerleave", onPointerLeave, { passive: true });
     container.addEventListener("pointerdown", onPointerDown, { passive: true });
 
-    const resizeObserver = new ResizeObserver(() => {
-      const nextW = Math.max(1, container.clientWidth);
-      const nextH = Math.max(1, container.clientHeight);
-      camera.aspect = nextW / nextH;
-      camera.updateProjectionMatrix();
-      renderer.setSize(nextW, nextH);
-    });
-    resizeObserver.observe(container);
+    return {
+      onFrame: (elapsed: number) => {
+        lastElapsed = elapsed;
+        const s = scrollProgressRef.current;
 
-    const animate = () => {
-      timer.update();
-      const elapsed = timer.getElapsed();
+        // Scroll-driven subtle camera elevation & arc
+        const camY = 6.8 + s * 1.4;
+        const camZ = 9.2 - s * 1.1;
+        const camX = 0.0 - s * 1.1;
+        camera.position.x += (camX - camera.position.x) * 0.08;
+        camera.position.y += (camY - camera.position.y) * 0.08;
+        camera.position.z += (camZ - camera.position.z) * 0.08;
+        camera.lookAt(0.0, -0.1, 0.05);
 
-      // Smooth heavy-stone damping toward pointer target + calm idle sway
-      const idleY = Math.sin(elapsed * 0.48) * 0.06;
-      const idleX = Math.cos(elapsed * 0.34) * 0.025;
-      boardGroup.rotation.y += (targetRotY + idleY - boardGroup.rotation.y) * 0.06;
-      boardGroup.rotation.x += (targetRotX + idleX - boardGroup.rotation.x) * 0.06;
-      boardGroup.position.y = Math.sin(elapsed * 0.8) * 0.045;
+        const idleY = Math.sin(elapsed * 0.45) * 0.055;
+        const idleX = Math.cos(elapsed * 0.32) * 0.02;
+        diorama.rotation.y += (targetRotY + idleY - diorama.rotation.y) * 0.06;
+        diorama.rotation.x += (targetRotX + idleX - diorama.rotation.x) * 0.06;
+        diorama.position.y = Math.sin(elapsed * 0.72) * 0.04;
 
-      // Subtle click ripple across pieces
-      const waveAge = elapsed - waveStart;
-      for (const item of pieceTargets) {
-        let lift = 0;
-        if (waveAge >= 0 && waveAge < 1.3) {
-          const local = Math.max(0, waveAge - item.phase * 0.18);
-          if (local < 0.7) {
-            lift = Math.sin((local / 0.7) * Math.PI) * 0.36;
+        const waveAge = elapsed - waveStart;
+        for (const item of pieceTargets) {
+          let lift = 0;
+          if (waveAge >= 0 && waveAge < 1.25) {
+            const local = Math.max(0, waveAge - item.phase * 0.16);
+            if (local < 0.65) {
+              lift = Math.sin((local / 0.65) * Math.PI) * 0.34;
+            }
           }
+          item.obj.position.y = item.baseY + lift;
         }
-        item.obj.position.y = item.baseY + lift;
-      }
 
-      motes.rotation.y = elapsed * 0.035;
-      renderer.render(scene, camera);
+        if (motes) motes.rotation.y = elapsed * 0.032;
+      },
+      dispose: () => {
+        container.removeEventListener("pointermove", onPointerMove);
+        container.removeEventListener("pointerleave", onPointerLeave);
+        container.removeEventListener("pointerdown", onPointerDown);
+        mats.dispose();
+      },
     };
-
-    renderer.setAnimationLoop(animate);
-
-    return () => {
-      renderer.setAnimationLoop(null);
-      resizeObserver.disconnect();
-      container.removeEventListener("pointermove", onPointerMove);
-      container.removeEventListener("pointerleave", onPointerLeave);
-      container.removeEventListener("pointerdown", onPointerDown);
-      timer.dispose();
-
-      scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material.dispose();
-          }
-        }
-      });
-      slateTex.dispose();
-      renderer.dispose();
-      renderer.forceContextLoss();
-    };
-  }, [fallbackToPhoto]);
-
-  if (fallbackToPhoto) {
-    return (
-      <div className={cn("relative h-full w-full overflow-hidden bg-bg-base", className)}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/images/art/game-tic-tac-toe.jpg"
-          alt="Carved obsidian slate Tic Tac Toe board with teal X and brass O tokens"
-          className="block h-full w-full object-cover object-center"
-        />
-      </div>
-    );
-  }
+  }, []);
 
   return (
-    <div
-      ref={containerRef}
-      title="Move cursor or click to interact"
-      className={cn("relative h-full w-full overflow-hidden bg-transparent", className)}
-    />
+    <div ref={wrapperRef} className={cn("relative h-full w-full", className)}>
+      <Canvas3DHost
+        build={buildScene}
+        ariaLabel="Interactive 3D tabletop diorama with Tic Tac Toe, Four in a Row rack, and Memory Match cards"
+        fallback={
+          <div className="relative h-full w-full overflow-hidden bg-bg-base">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/images/art/game-tic-tac-toe.jpg"
+              alt="Carved obsidian slate Tic Tac Toe board with teal X and brass O tokens"
+              className="block h-full w-full object-cover object-center"
+            />
+          </div>
+        }
+      />
+    </div>
   );
 }

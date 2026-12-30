@@ -5,6 +5,7 @@ import { useRef, useState, ViewTransition } from "react";
 import { motion } from "framer-motion";
 import { EmptyState } from "@/components/shared/empty-state";
 import { GameArt } from "@/components/shared/game-art";
+import { TiltCard } from "@/components/shared/tilt-card";
 import {
   GAME_CATEGORIES,
   getGamesByCategory,
@@ -163,16 +164,15 @@ export function PlayLibraryView() {
             }
 
             return (
-              <Link
-                key={game.id}
-                data-flip-card
-                data-flip-id={game.id}
-                href={game.detailRoute}
-                transitionTypes={["nav-forward"]}
-                className="dv-surface dv-card-interactive block overflow-hidden rounded-[var(--radius-lg)] active:scale-[0.98]"
-              >
-                {cardInner}
-              </Link>
+              <TiltCard key={game.id} data-flip-card data-flip-id={game.id} className="rounded-[var(--radius-lg)]">
+                <Link
+                  href={game.detailRoute}
+                  transitionTypes={["nav-forward"]}
+                  className="dv-surface dv-card-interactive block overflow-hidden rounded-[var(--radius-lg)] active:scale-[0.98]"
+                >
+                  {cardInner}
+                </Link>
+              </TiltCard>
             );
           })}
         </div>
