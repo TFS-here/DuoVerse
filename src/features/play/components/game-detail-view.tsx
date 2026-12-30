@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { ArrowLeft, Hash, Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, Hash, Loader2, Plus, Search, X } from "lucide-react";
+import type { MatchmakingQueueStatusDTO } from "@duoverse/contracts";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { GameArt } from "@/components/shared/game-art";
@@ -11,11 +12,13 @@ import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
 import { StatusView } from "@/components/shared/status-view";
 import { Button } from "@/components/ui/button";
+import { useMatchHistoryQuery } from "@/features/realtime/hooks/use-games-queries";
 import { GAME_REGISTRY, isCatalogGameId } from "@/games/registry";
 import { DuoVerseApiError } from "@/lib/api/client";
 import { createLiveRoom } from "@/lib/api/games";
 import { isMockMode } from "@/lib/env";
 import { ROUTES } from "@/lib/constants/routes";
+import { getRealtimeSocket } from "@/lib/socket/client";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useMockAccountStore } from "@/stores/use-mock-account-store";
@@ -38,8 +41,26 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
   const initRoom = useRoomSessionStore((s) => s.initRoom);
   const leaveRoom = useRoomSessionStore((s) => s.leaveRoom);
   const pushToast = useToastStore((s) => s.push);
+  const connectionStatus = useRealtimeStore((s) => s.connectionStatus);
+  const matchmaking = useRealtimeStore((s) => s.matchmaking);
+  const matchedRoom = useRealtimeStore((s) => s.matchedRoom);
+  const setMatchmakingStatus = useRealtimeStore((s) => s.setMatchmakingStatus);
+  const setMatchedRoom = useRealtimeStore((s) => s.setMatchedRoom);
+  const liveHistoryQuery = useMatchHistoryQuery({ limit: 50 });
 
   const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
+  const [queueBusy, setQueueBusy] = useState(false);
+
+  // Auto-navigate when Socket.IO matchmaking pairs us with an opponent.
+  useEffect(() => {
+    if (isMockMode || !matchedRoom || matchedRoom.gameId !== gameId) return;
+    const targetCode = matchedRoom.code;
+    setMatchedRoom(null);
+    setMatchmakingStatus({ status: "idle" });
+    setActiveRoom({ code: targetCode, gameId: matchedRoom.gameId });
+    pushToast(`Matched with ${matchedRoom.opponentName}! Joining room ${targetCode}…`, "success");
+    router.push(ROUTES.room(targetCode));
+  }, [gameId, matchedRoom, pushToast, router, setActiveRoom, setMatchedRoom, setMatchmakingStatus]);
 
   if (!isCatalogGameId(gameId)) {
     return (
@@ -68,7 +89,61 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
     );
   }
 
-  const gameStats = statsList.find((row) => row.gameId === game.id);
+  const mockGameStats = statsList.find((row) => row.gameId === game.id);
+  const liveItemsForGame = (liveHistoryQuery.data?.items ?? []).filter(
+    (entry) => entry.gameId === game.id,
+  );
+  const gameStats = isMockMode
+    ? mockGameStats
+    : liveItemsForGame.length > 0
+      ? {
+          wins: liveItemsForGame.filter((entry) => entry.result === "won").length,
+          draws: liveItemsForGame.filter((entry) => entry.result === "draw").length,
+          losses: liveItemsForGame.filter((entry) => entry.result === "lost").length,
+        }
+      : undefined;
+
+  const isSearchingThisGame =
+    !isMockMode && matchmaking.status === "queued" && matchmaking.gameId === game.id;
+
+  const handleFindOpponent = async () => {
+    if (isMockMode || queueBusy) return;
+    if (connectionStatus !== "connected") {
+      pushToast("Connect to realtime first (check login and reload).", "error");
+      return;
+    }
+    setQueueBusy(true);
+    try {
+      const ack = await getRealtimeSocket().emitWithAck<
+        { gameId: GameId },
+        MatchmakingQueueStatusDTO
+      >("matchmaking:join", { gameId: game.id as GameId });
+      if (!ack.ok) {
+        pushToast(ack.error.message, "error");
+        return;
+      }
+      setMatchmakingStatus(ack.data);
+      if (ack.data.status === "queued") {
+        pushToast(`Searching for a ${game.name} opponent…`, "info");
+      }
+    } finally {
+      setQueueBusy(false);
+    }
+  };
+
+  const handleCancelSearch = async () => {
+    if (queueBusy) return;
+    setQueueBusy(true);
+    try {
+      await getRealtimeSocket()
+        .emitWithAck("matchmaking:cancel", {})
+        .catch(() => {});
+      setMatchmakingStatus({ status: "idle" });
+      pushToast("Matchmaking cancelled", "info");
+    } finally {
+      setQueueBusy(false);
+    }
+  };
 
   const startNewRoom = async () => {
     const typedGameId = game.id as GameId;
@@ -127,7 +202,7 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
             {game.description}
           </p>
 
-          {game.status === "preview_only" && (
+          {isMockMode && game.status === "preview_only" && (
             <MockNotice
               className="mt-4"
               message={`${game.name} gameplay arrives in Milestone 5. You can create a waiting room preview now, or play Tic Tac Toe today.`}
@@ -139,6 +214,29 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
               <Plus className="h-5 w-5" aria-hidden="true" />
               Create room
             </Button>
+            {!isMockMode &&
+              (isSearchingThisGame ? (
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  loading={queueBusy}
+                  onClick={() => void handleCancelSearch()}
+                >
+                  <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  Searching… Cancel
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              ) : (
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  loading={queueBusy}
+                  onClick={() => void handleFindOpponent()}
+                >
+                  <Search className="h-5 w-5" aria-hidden="true" />
+                  Find opponent
+                </Button>
+              ))}
             <Button size="lg" variant="secondary" onClick={openJoinCode}>
               <Hash className="h-5 w-5" aria-hidden="true" />
               Join with code

@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import type {
+  GameId,
   MatchEndedEventDTO,
   MatchmakingQueueStatusDTO,
   Presence,
@@ -24,6 +25,7 @@ interface RealtimeState {
   roomChat: RoomChatMessageDTO[];
   incomingInvite: RoomInviteDTO | null;
   matchmaking: MatchmakingQueueStatusDTO;
+  matchedRoom: { code: string; gameId: GameId; opponentName: string } | null;
   lastMatchEnded: MatchEndedEventDTO | null;
   seenMatchEndedEventIds: string[];
   revokedReason: string | null;
@@ -37,6 +39,9 @@ interface RealtimeState {
   appendRoomChat: (message: RoomChatMessageDTO) => void;
   setIncomingInvite: (invite: RoomInviteDTO | null) => void;
   setMatchmakingStatus: (status: MatchmakingQueueStatusDTO) => void;
+  setMatchedRoom: (
+    room: { code: string; gameId: GameId; opponentName: string } | null,
+  ) => void;
   setLastMatchEnded: (event: MatchEndedEventDTO | null) => void;
   /**
    * Applies a validated `match:ended` event and returns `true` iff it is newly seen.
@@ -54,6 +59,7 @@ export const useRealtimeStore = create<RealtimeState>((set, get) => ({
   roomChat: [],
   incomingInvite: null,
   matchmaking: { status: "idle" },
+  matchedRoom: null,
   lastMatchEnded: null,
   seenMatchEndedEventIds: [],
   revokedReason: null,
@@ -102,6 +108,8 @@ export const useRealtimeStore = create<RealtimeState>((set, get) => ({
   setIncomingInvite: (incomingInvite) => set({ incomingInvite }),
 
   setMatchmakingStatus: (matchmaking) => set({ matchmaking }),
+
+  setMatchedRoom: (matchedRoom) => set({ matchedRoom }),
 
   applyMatchEndedEvent: (event) => {
     const state = get();

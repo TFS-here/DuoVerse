@@ -8,6 +8,7 @@ import {
   GAME_CATEGORIES,
   getGamesByCategory,
 } from "@/games/registry";
+import { isMockMode } from "@/lib/env";
 import type { GameCategory } from "@/types";
 import { cn } from "@/lib/utils/cn";
 
@@ -74,11 +75,16 @@ export function PlayLibraryView() {
                         Playable
                       </span>
                     )}
-                    {game.status === "preview_only" && (
-                      <span className="inline-block rounded-full border border-border-subtle bg-bg-overlay px-2.5 py-0.5 text-xs font-semibold leading-4 text-text-secondary">
-                        M5 preview
-                      </span>
-                    )}
+                    {game.status === "preview_only" &&
+                      (isMockMode ? (
+                        <span className="inline-block rounded-full border border-border-subtle bg-bg-overlay px-2.5 py-0.5 text-xs font-semibold leading-4 text-text-secondary">
+                          M5 preview
+                        </span>
+                      ) : (
+                        <span className="inline-block rounded-full bg-success px-2.5 py-0.5 text-xs font-bold leading-4 text-text-on-accent">
+                          Playable
+                        </span>
+                      ))}
                   </div>
                 </div>
               </>
