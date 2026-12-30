@@ -3,6 +3,7 @@ import {
   AuthSessionResponseSchema,
   type AuthSessionResponseDTO,
   type AvatarConfigDTO,
+  type UpdatePasswordRequestDTO,
   type LoginRequestDTO,
   type RegisterRequestDTO,
   type ResetPasswordRequestDTO,
@@ -20,6 +21,11 @@ const RegisterResponseSchema = SessionWithCsrfSchema.extend({
 
 const OkResponseSchema = z.object({ ok: z.literal(true) });
 const VerifiedResponseSchema = z.object({ verified: z.literal(true) });
+const LogoutAllResponseSchema = z.object({ revokedCount: z.number().int().nonnegative() });
+const ChangePasswordResponseSchema = z.object({
+  ok: z.literal(true),
+  revokedOtherSessions: z.number().int().nonnegative(),
+});
 
 /**
  * Live HTTP authentication API adapter (`/api/v1/auth/*`).
@@ -61,6 +67,27 @@ export async function logoutWithApi(): Promise<void> {
   } finally {
     setCachedCsrfToken(null);
   }
+}
+
+export async function logoutAllWithApi(): Promise<{ revokedCount: number }> {
+  try {
+    return await apiRequest("/api/v1/auth/logout-all", {
+      method: "POST",
+      responseSchema: LogoutAllResponseSchema,
+    });
+  } finally {
+    setCachedCsrfToken(null);
+  }
+}
+
+export async function changePasswordWithApi(
+  input: UpdatePasswordRequestDTO,
+): Promise<{ ok: true; revokedOtherSessions: number }> {
+  return apiRequest("/api/v1/auth/password/change", {
+    method: "POST",
+    body: input,
+    responseSchema: ChangePasswordResponseSchema,
+  });
 }
 
 export async function requestPasswordResetWithApi(email: string) {

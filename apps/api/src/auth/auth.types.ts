@@ -118,6 +118,12 @@ export interface AuthRepository {
     newPasswordHash: string;
     now: Date;
   }): Promise<string | null>;
+  updatePasswordAndRevokeOtherSessions(input: {
+    userId: string;
+    keepSessionId: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<string[]>;
 
   recordAuditEvent(event: AuditEventInput): Promise<void>;
 }

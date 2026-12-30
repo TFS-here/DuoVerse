@@ -2,6 +2,7 @@ import { HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import type {
   AuthSessionResponseDTO,
   AvatarConfigDTO,
+  UpdatePasswordRequestDTO,
   CurrentPlayerDTO,
   LoginRequestDTO,
   RegisterRequestDTO,
@@ -591,6 +592,78 @@ export class AuthService {
     });
 
     return { reauthValidUntil: until.toISOString() };
+  }
+
+  async changePassword(
+    auth: AuthContext,
+    dto: UpdatePasswordRequestDTO,
+    meta: RequestMeta,
+  ): Promise<{ ok: true; revokedOtherSessions: number }> {
+    await this.enforceRateLimit(
+      "change_password",
+      auth.user.id,
+      AUTH_RATE_LIMITS.changePassword.limit,
+      AUTH_RATE_LIMITS.changePassword.windowSeconds,
+    );
+
+    const passwordHash = await this.repo.findPasswordHashByUserId(auth.user.id);
+    if (!passwordHash || !(await verifyPassword(passwordHash, dto.currentPassword))) {
+      await this.repo.recordAuditEvent({
+        userId: auth.user.id,
+        eventType: "password_change_failed",
+        outcome: "failure",
+        requestId: meta.requestId,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw new ApiException({
+        status: HttpStatus.UNAUTHORIZED,
+        code: "INVALID_CREDENTIALS",
+        message: "Current password is incorrect.",
+      });
+    }
+
+    if (dto.currentPassword === dto.newPassword) {
+      throw new ApiException({
+        status: HttpStatus.BAD_REQUEST,
+        code: "VALIDATION_ERROR",
+        message: "Choose a new password different from your current password.",
+        fieldErrors: {
+          newPassword: "Choose a new password different from your current password.",
+        },
+      });
+    }
+
+    const newPasswordHash = await hashPassword(dto.newPassword);
+    const revokedIds = await this.repo.updatePasswordAndRevokeOtherSessions({
+      userId: auth.user.id,
+      keepSessionId: auth.session.id,
+      newPasswordHash,
+      now: new Date(),
+    });
+
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "password_changed",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { revokedOtherSessions: revokedIds.length },
+    });
+
+    for (const sessionId of revokedIds) {
+      await this.revocationPublisher.publish({
+        uid: auth.user.uid,
+        sessionId,
+        reason: "password_reset",
+      });
+    }
+    if (revokedIds.length > 0) {
+      this.voiceBridge?.notifyRevocationCommitted();
+    }
+
+    return { ok: true, revokedOtherSessions: revokedIds.length };
   }
 
   async updateProfile(

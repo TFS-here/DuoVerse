@@ -14,6 +14,7 @@ import {
 import type { Response } from "express";
 import { z } from "zod";
 import {
+  UpdatePasswordRequestSchema,
   ForgotPasswordRequestSchema,
   LoginRequestSchema,
   OnboardingNicknameRequestSchema,
@@ -242,6 +243,13 @@ export class AuthController {
     const result = await this.authService.resetPassword(dto, extractMeta(req));
     this.clearSessionCookie(res);
     return result;
+  }
+
+  @Post("password/change")
+  @HttpCode(HttpStatus.OK)
+  changePassword(@Body() body: unknown, @Req() req: AuthenticatedRequest) {
+    const dto = parseBody(UpdatePasswordRequestSchema, body);
+    return this.authService.changePassword(req.auth!, dto, extractMeta(req));
   }
 
   @Post("reauth")

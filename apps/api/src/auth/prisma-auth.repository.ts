@@ -303,6 +303,53 @@ export class PrismaAuthRepository implements AuthRepository {
     });
   }
 
+  async updatePasswordAndRevokeOtherSessions(input: {
+    userId: string;
+    keepSessionId: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<string[]> {
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id: input.userId },
+        select: { uid: true },
+      });
+      if (user) {
+        await lockUidList(tx, [user.uid]);
+      }
+      await tx.credential.update({
+        where: { userId: input.userId },
+        data: {
+          passwordHash: input.newPasswordHash,
+          passwordUpdatedAt: input.now,
+        },
+      });
+      const others = await tx.session.findMany({
+        where: {
+          userId: input.userId,
+          id: { not: input.keepSessionId },
+          revokedAt: null,
+        },
+        select: { id: true },
+      });
+      const otherIds = others.map((s) => s.id);
+      if (otherIds.length > 0) {
+        await tx.session.updateMany({
+          where: { id: { in: otherIds }, revokedAt: null },
+          data: { revokedAt: input.now },
+        });
+        if (user) {
+          await txCreateAllActiveParent(tx, {
+            eventType: "session_revoked",
+            targetUid: user.uid,
+            now: input.now,
+          });
+        }
+      }
+      return otherIds;
+    });
+  }
+
   async updateProfile(input: {
     userId: string;
     nickname: string;

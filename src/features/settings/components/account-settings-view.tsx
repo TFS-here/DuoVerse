@@ -7,6 +7,8 @@ import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
 import { PasswordField, TextField } from "@/components/shared/text-field";
 import { Button } from "@/components/ui/button";
+import { changePasswordWithApi } from "@/lib/api/auth";
+import { DuoVerseApiError } from "@/lib/api/client";
 import { useLogout } from "@/features/auth/hooks/use-logout";
 import { SettingsShell } from "@/features/settings/components/settings-shell";
 import { isMockMode } from "@/lib/env";
@@ -29,7 +31,8 @@ export function AccountSettingsView() {
   const cancelMockDeletion = useSettingsStore((s) => s.cancelMockDeletion);
 
   const pushToast = useToastStore((s) => s.push);
-  const { logout, isLoggingOut } = useLogout();
+  const { logout, logoutAll, isLoggingOut } = useLogout();
+  const [changingPassword, setChangingPassword] = useState(false);
 
   // Change email mock state
   const [newEmail, setNewEmail] = useState(email);
@@ -76,8 +79,9 @@ export function AccountSettingsView() {
     pushToast("Email update preview saved (no real email sent)", "success");
   };
 
-  const handleChangePassword = (e: React.FormEvent) => {
+  const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (changingPassword) return;
     setPwSaved(null);
     if (!currentPassword) {
       setPwError("Enter your current password.");
@@ -92,11 +96,37 @@ export function AccountSettingsView() {
       return;
     }
     setPwError(null);
-    setCurrentPassword("");
-    setNewPassword("");
-    setConfirmPassword("");
-    setPwSaved("Password change UI preview completed — nothing was stored or changed.");
-    pushToast("Password change simulated (mock only)", "success");
+
+    if (isMockMode) {
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPwSaved("Password change UI preview completed — nothing was stored or changed.");
+      pushToast("Password change simulated (mock only)", "success");
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      const res = await changePasswordWithApi({ currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      const suffix =
+        res.revokedOtherSessions > 0
+          ? ` Signed out ${res.revokedOtherSessions} other ${res.revokedOtherSessions === 1 ? "session" : "sessions"}.`
+          : "";
+      setPwSaved(`Password updated.${suffix}`);
+      pushToast("Password updated", "success");
+    } catch (err) {
+      setPwError(
+        err instanceof DuoVerseApiError
+          ? err.message
+          : "Couldn't change your password. Please try again.",
+      );
+    } finally {
+      setChangingPassword(false);
+    }
   };
 
   const handleRequestExport = () => {
@@ -141,19 +171,32 @@ export function AccountSettingsView() {
           <div>
             <SectionHeader id="account-session-heading" title="Session" />
             <p className="text-sm text-text-secondary">
-              Sign out from this browser and end your active voice and realtime session.
+              Sign out from this browser or revoke all active sessions across your devices.
             </p>
           </div>
-          <Button variant="secondary" loading={isLoggingOut} onClick={() => void logout()}>
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            Log out
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={isLoggingOut} onClick={() => void logout()}>
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              Log out
+            </Button>
+            <Button
+              variant="ghost"
+              className="text-danger hover:bg-bg-raised"
+              loading={isLoggingOut}
+              onClick={() => void logoutAll()}
+            >
+              Log out all devices
+            </Button>
+          </div>
         </section>
       )}
 
-      <MockNotice message="Mock account lifecycle only — real email verification, password hashing, data archive exports, and account deletion require the backend service and are NOT active in Milestone 6." />
+      {isMockMode && (
+        <MockNotice message="Mock account lifecycle only — real email verification, password hashing, data archive exports, and account deletion require the backend service and are NOT active in Milestone 6." />
+      )}
 
-      {/* Email section */}
+      {/* Email section (mock preview only until self-service email change ships) */}
+      {isMockMode && (
       <section
         aria-labelledby="account-email-heading"
         className="rounded-[var(--radius-lg)] bg-bg-surface p-5 sm:p-6"
@@ -197,6 +240,7 @@ export function AccountSettingsView() {
           )}
         </form>
       </section>
+      )}
 
       {/* Password section */}
       <section
@@ -225,8 +269,8 @@ export function AccountSettingsView() {
             onChange={(e) => setConfirmPassword(e.target.value)}
             error={pwError}
           />
-          <Button type="submit" variant="secondary">
-            Change password (preview)
+          <Button type="submit" variant={isMockMode ? "secondary" : "primary"} loading={changingPassword}>
+            {isMockMode ? "Change password (preview)" : "Change password"}
           </Button>
 
           {pwSaved && (
@@ -238,7 +282,9 @@ export function AccountSettingsView() {
         </form>
       </section>
 
-      {/* Data export lifecycle UI */}
+      {/* Data export & deletion (mock preview only until post-beta lifecycle APIs ship) */}
+      {isMockMode ? (
+      <>
       <section
         aria-labelledby="account-export-heading"
         className="rounded-[var(--radius-lg)] bg-bg-surface p-5 sm:p-6"
@@ -400,6 +446,13 @@ export function AccountSettingsView() {
         }}
         onCancel={() => setConfirmDeleteOpen(false)}
       />
+      </>
+      ) : (
+        <section className="rounded-[var(--radius-lg)] border border-border-subtle bg-bg-surface p-5 text-sm text-text-muted sm:p-6">
+          Email address changes, downloadable data exports, and self-service account deletion will
+          be enabled after Closed Beta.
+        </section>
+      )}
     </SettingsShell>
   );
 }

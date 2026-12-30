@@ -32,5 +32,6 @@ export const AUTH_RATE_LIMITS = {
   verifyConfirm: { limit: 10, windowSeconds: 900 },
   verifyResend: { limit: 3, windowSeconds: 3600 },
   reauth: { limit: 5, windowSeconds: 900 },
+  changePassword: { limit: 5, windowSeconds: 900 },
   profileUpdate: { limit: 20, windowSeconds: 60 },
 } as const;

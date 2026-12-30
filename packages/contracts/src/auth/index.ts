@@ -30,6 +30,13 @@ export const ResetPasswordRequestSchema = z
   })
   .strict();
 
+export const UpdatePasswordRequestSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(256),
+    newPassword: z.string().min(8).max(256),
+  })
+  .strict();
+
 export const VerifyTokenRequestSchema = z
   .object({
     token: z.string().min(16).max(256),
@@ -58,4 +65,5 @@ export const ReauthResponseSchema = z.object({
 export type LoginRequestDTO = z.infer<typeof LoginRequestSchema>;
 export type RegisterRequestDTO = z.infer<typeof RegisterRequestSchema>;
 export type ResetPasswordRequestDTO = z.infer<typeof ResetPasswordRequestSchema>;
+export type UpdatePasswordRequestDTO = z.infer<typeof UpdatePasswordRequestSchema>;
 export type AuthSessionResponseDTO = z.infer<typeof AuthSessionResponseSchema>;

@@ -221,6 +221,23 @@ class InMemoryAuthRepository implements AuthRepository {
     return t.userId;
   }
 
+  async updatePasswordAndRevokeOtherSessions(input: {
+    userId: string;
+    keepSessionId: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<string[]> {
+    this.credentials.set(input.userId, input.newPasswordHash);
+    const revokedIds: string[] = [];
+    for (const s of this.sessions.values()) {
+      if (s.userId === input.userId && s.id !== input.keepSessionId && s.revokedAt === null) {
+        s.revokedAt = input.now;
+        revokedIds.push(s.id);
+      }
+    }
+    return revokedIds;
+  }
+
   async recordAuditEvent(event: AuditEventInput): Promise<void> {
     this.audits.push(event);
   }
@@ -954,4 +971,80 @@ test("updateProfile, updateAvatar, and saveOnboardingNickname persist safely and
   assert.equal(repo.audits.some((e) => e.eventType === "onboarding_nickname_set"), true);
   assert.equal(repo.audits.some((e) => e.eventType === "profile_updated"), true);
   assert.equal(repo.audits.some((e) => e.eventType === "avatar_updated"), true);
+});
+
+test("changePassword verifies current password, keeps active session, revokes other sessions, and updates hash", async () => {
+  const repo = new InMemoryAuthRepository();
+  const publisher = new CaptureRevocationPublisher();
+  const service = new AuthService(
+    repo,
+    new InMemoryRateLimiter(),
+    new CaptureEmailSender(),
+    publisher,
+  );
+  const meta = { requestId: "req-pwc", ipAddress: "127.0.0.1", userAgent: "test" };
+
+  const reg = await service.register(
+    {
+      email: "pwchange@example.test",
+      password: "OldPassword#123",
+      birthDate: "2000-01-01",
+      acceptedTerms: true,
+    },
+    meta,
+  );
+  const user = [...repo.users.values()][0]!;
+  const sessions = [...repo.sessions.values()];
+  const currentSession = sessions[0]!;
+  const otherSession = await repo.createSession({
+    userId: user.id,
+    tokenHash: sha256Hex("other-device-token"),
+    expiresAt: new Date(Date.now() + 60_000),
+    ipAddress: "127.0.0.2",
+    userAgent: "other-browser",
+  });
+  const auth: AuthContext = { user, session: currentSession };
+  assert.equal(Boolean(reg.user.uid), true);
+
+  await assert.rejects(
+    () =>
+      service.changePassword(
+        auth,
+        { currentPassword: "WrongPassword#1", newPassword: "NewPassword#456" },
+        meta,
+      ),
+    (err: unknown) => err instanceof ApiException && err.getStatus() === 401 && err.code === "INVALID_CREDENTIALS",
+  );
+
+  await assert.rejects(
+    () =>
+      service.changePassword(
+        auth,
+        { currentPassword: "OldPassword#123", newPassword: "OldPassword#123" },
+        meta,
+      ),
+    (err: unknown) => err instanceof ApiException && err.getStatus() === 400 && err.code === "VALIDATION_ERROR",
+  );
+
+  const res = await service.changePassword(
+    auth,
+    { currentPassword: "OldPassword#123", newPassword: "NewPassword#456" },
+    meta,
+  );
+  assert.deepEqual(res, { ok: true, revokedOtherSessions: 1 });
+  assert.equal(currentSession.revokedAt, null);
+  assert.notEqual(otherSession.revokedAt, null);
+  assert.equal(publisher.events.length, 1);
+  assert.equal(publisher.events[0]?.sessionId, otherSession.id);
+
+  // Old password fails, new password succeeds.
+  await assert.rejects(
+    () => service.login({ email: "pwchange@example.test", password: "OldPassword#123" }, meta),
+    (err: unknown) => err instanceof ApiException && err.code === "INVALID_CREDENTIALS",
+  );
+  const relogin = await service.login(
+    { email: "pwchange@example.test", password: "NewPassword#456" },
+    meta,
+  );
+  assert.equal(relogin.user.uid, user.uid);
 });
