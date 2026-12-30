@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Headphones, LogOut, Mic, MicOff, Plus } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import { ROUTES } from "@/lib/constants/routes";
+import { isMockMode } from "@/lib/env";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useOverlayStore } from "@/stores/use-overlay-store";
@@ -101,6 +102,7 @@ interface ActivityBarProps {
 }
 
 export function ActivityBar({ hidden = false, compactFloating = false }: ActivityBarProps) {
+  const router = useRouter();
   const pathname = usePathname();
   const isDesktop = useMediaQuery("(min-width: 640px)", true);
   const inParty = useVoiceStore((s) => s.inParty);
@@ -148,7 +150,11 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Party, {members.length} of 4</DialogTitle>
-              <DialogDescription>Manage party voice preview controls.</DialogDescription>
+              <DialogDescription>
+                {isMockPreview
+                  ? "Manage party voice preview controls."
+                  : "Manage live party voice controls."}
+              </DialogDescription>
             </DialogHeader>
             <div className="mt-3 flex gap-2">
               <Button variant={muted ? "primary" : "secondary"} className="flex-1" onClick={() => void toggleMute()}>
@@ -165,7 +171,11 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
             <PartyPanelBody
               onInviteClick={() => {
                 closePopover();
-                pushToast("Party invites arrive in Milestone 8 (mock preview)", "info");
+                if (isMockMode) {
+                  pushToast("Party invites are preview-only in mock mode.", "info");
+                } else {
+                  router.push(ROUTES.friends);
+                }
               }}
             />
           </DialogContent>
@@ -192,7 +202,11 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
 
   const handleInviteFriend = () => {
     closePopover();
-    pushToast("Party invites arrive in Milestone 8 (mock preview)", "info");
+    if (isMockMode) {
+      pushToast("Party invites are preview-only in mock mode.", "info");
+      return;
+    }
+    router.push(ROUTES.friends);
   };
 
   const handleCopyCode = async () => {
@@ -349,7 +363,11 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Party, {members.length} of 4</DialogTitle>
-              <DialogDescription>Manage party voice preview controls.</DialogDescription>
+              <DialogDescription>
+                {isMockPreview
+                  ? "Manage party voice preview controls."
+                  : "Manage live party voice controls."}
+              </DialogDescription>
             </DialogHeader>
             <PartyPanelBody onInviteClick={handleInviteFriend} />
           </DialogContent>
