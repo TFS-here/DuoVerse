@@ -13,9 +13,14 @@ import {
 import { FocusLayout } from "@/components/layouts/focus-layout";
 import { Avatar } from "@/components/shared/avatar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { ScrambleTicket } from "@/components/shared/scramble-ticket";
 import { StatusView } from "@/components/shared/status-view";
 import { Button } from "@/components/ui/button";
 import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import {
+  MatchCelebration,
+  MatchIntroBanner,
+} from "@/features/room/components/match-celebration";
 import { FourInARowBoard } from "@/games/four-in-a-row/components/four-in-a-row-board";
 import type { FourBoard, FourOutcome } from "@/games/four-in-a-row/engine";
 import { MemoryMatchBoard } from "@/games/memory-match/components/memory-match-board";
@@ -438,12 +443,12 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
   const content = (
     <div className="mx-auto max-w-[960px] space-y-5">
       {/* Room Header */}
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-xl)] bg-bg-surface p-4 sm:p-5">
+      <section className="dv-surface flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-xl)] p-4 sm:p-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-bold text-text-primary">{game.name}</h2>
-            <span className="dv-mono rounded-full bg-bg-raised px-2.5 py-0.5 text-xs font-semibold text-text-primary">
-              {liveRoom.code}
+            <h2 className="text-xl font-semibold text-text-primary">{game.name}</h2>
+            <span className="dv-ticket rounded-[var(--radius-sm)] px-2.5 py-0.5 text-xs font-medium text-text-primary">
+              <ScrambleTicket value={liveRoom.code} />
             </span>
             <span className="rounded-full border border-border-subtle px-2 py-0.5 text-xs font-medium capitalize text-text-secondary">
               {liveRoom.status}
@@ -611,9 +616,12 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
 
       {/* Countdown */}
       {liveRoom.status === "countdown" && (
-        <section className="rounded-[var(--radius-xl)] bg-bg-surface p-8 text-center">
+        <section className="dv-surface rounded-[var(--radius-xl)] p-8 text-center">
           <p className="text-sm font-medium text-text-muted">Match starting in</p>
-          <p className="dv-mono mt-2 text-5xl font-bold text-primary">
+          <p
+            key={countdownLeft ?? 3}
+            className="dv-mono dv-enter mt-2 text-5xl font-semibold text-primary"
+          >
             {countdownLeft ?? 3}
           </p>
         </section>
@@ -715,6 +723,35 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
           </div>
         )}
       </section>
+
+      <MatchIntroBanner
+        matchKey={isPlaying && match ? `intro-${match.id}` : null}
+        p1Name={liveRoom.slots[0]?.player.nickname ?? "Player 1"}
+        p2Name={liveRoom.slots[1]?.player.nickname ?? "Player 2"}
+        gameName={game.name}
+      />
+
+      <MatchCelebration
+        celebrateKey={liveRoom.status === "result" && match?.outcome ? `res-${match.id}` : null}
+        outcome={
+          match?.outcome
+            ? match.outcome.type === "draw"
+              ? "draw"
+              : match.outcome.type === "void"
+                ? "void"
+                : match.outcome.winnerUid === selfUid
+                  ? "win"
+                  : "loss"
+            : null
+        }
+        winnerLabel={
+          match?.outcome && (match.outcome.type === "win" || match.outcome.type === "forfeit")
+            ? match.outcome.winnerUid === selfUid
+              ? "You"
+              : (peerSlot?.player.nickname ?? "Opponent")
+            : undefined
+        }
+      />
 
       <ConfirmDialog
         open={confirmLeaveOpen}

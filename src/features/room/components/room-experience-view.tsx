@@ -16,6 +16,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { MatchPlate } from "@/components/shared/match-plate";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { PlayerSlot } from "@/components/shared/player-slot";
+import { ScrambleTicket } from "@/components/shared/scramble-ticket";
 import { StatusView } from "@/components/shared/status-view";
 import { Button } from "@/components/ui/button";
 import {
@@ -631,11 +632,11 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
         <div className="space-y-5">
           {/* Code card */}
-          <section className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-xl)] bg-bg-surface p-5">
+          <section className="dv-surface flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-xl)] p-5">
             <div>
               <span className="text-xs font-medium text-text-muted">Room code</span>
-              <b className="dv-mono mt-0.5 block text-[28px] font-semibold leading-9 tracking-[0.2em] text-text-primary sm:text-[32px] sm:leading-10">
-                {normalizedCode}
+              <b className="dv-ticket mt-1 inline-block rounded-[var(--radius-sm)] px-3 py-1 text-[26px] font-semibold leading-8 text-text-primary sm:text-[30px] sm:leading-9">
+                <ScrambleTicket value={normalizedCode} />
               </b>
             </div>
             <div className="flex flex-wrap gap-2">
