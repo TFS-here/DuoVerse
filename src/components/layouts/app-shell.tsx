@@ -8,24 +8,53 @@ import { MobileTabBar } from "@/components/layouts/mobile-tab-bar";
 import { TopBar } from "@/components/layouts/top-bar";
 import { ROUTES_WITHOUT_FRIENDS_PANEL } from "@/lib/constants/routes";
 import { useIsVirtualKeyboardOpen } from "@/lib/hooks/use-visual-viewport";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { useHomeDashboard } from "@/features/home/hooks/use-home-dashboard";
 import { useUnreadMessagesQuery } from "@/features/messaging/hooks/use-messaging-queries";
 import { useRealtimeSession } from "@/features/realtime/hooks/use-realtime-session";
+import {
+  useFriendRequestsQuery,
+  useFriendsQuery,
+  useNotificationsQuery,
+} from "@/features/social/hooks/use-social-queries";
+import { mapNotificationDtoToItem } from "@/features/social/social-mappers";
 import { isMockMode } from "@/lib/env";
-import { MOCK_BANGLA_NAME_OVERRIDES, MOCK_ME_RETURNING, MOCK_PARTY_MEMBERS_RETURNING } from "@/mocks/fixtures/home";
+import {
+  MOCK_BANGLA_NAME_OVERRIDES,
+  MOCK_ME_RETURNING,
+  MOCK_PARTY_MEMBERS_RETURNING,
+} from "@/mocks/fixtures/home";
 import { useDevMockStore } from "@/stores/use-dev-mock-store";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { isFocusRoomStatus, useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
 import { useToastStore } from "@/stores/use-toast-store";
 import { useVoiceStore } from "@/stores/use-voice-store";
-import type { FriendSummary } from "@/types";
+import type { CurrentPlayer, FriendSummary } from "@/types";
 import { cn } from "@/lib/utils/cn";
 
 interface AppShellProps {
   pageTitle?: string;
   children: ReactNode;
 }
+
+const GUEST_PLAYER: CurrentPlayer = {
+  uid: "GUEST",
+  nickname: "Guest",
+  avatar: {
+    bg: "#3D3178",
+    skin: "#C68642",
+    hair: "#241936",
+    outfit: "#8B6DF0",
+    hairStyle: "short",
+    accessory: "none",
+  },
+  level: 1,
+  xp: 0,
+  emailVerified: false,
+  onboardingComplete: false,
+  suspended: false,
+};
 
 const TITLE_MAP: Record<string, string> = {
   "/home": "Home",
@@ -80,10 +109,18 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
 
   const seededRef = useRef(false);
 
+  const authQuery = useAuthSession();
+  const isAuthedLive = !isMockMode && Boolean(authQuery.data?.user);
+
   const { data } = useHomeDashboard();
-  const unreadMessagesQuery = useUnreadMessagesQuery(previewMode !== "new");
+  const liveFriendsQuery = useFriendsQuery(isAuthedLive);
+  const liveIncomingQuery = useFriendRequestsQuery("incoming", isAuthedLive);
+  const liveNotificationsQuery = useNotificationsQuery("all", isAuthedLive);
+  const unreadMessagesQuery = useUnreadMessagesQuery(
+    isMockMode ? previewMode !== "new" : isAuthedLive,
+  );
   // Opens single /realtime Socket.IO session only when NEXT_PUBLIC_API_MODE=http.
-  useRealtimeSession(!isMockMode);
+  useRealtimeSession(isAuthedLive);
 
   // Seed mock returning party once on initial mount strictly in mock preview mode.
   useEffect(() => {
@@ -103,49 +140,79 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
   );
 
   const hasBottomBar = (inParty || Boolean(activeRoom)) && !keyboardOpen;
-  const me = data?.me ?? MOCK_ME_RETURNING;
-  const friends = (data?.friends ?? [])
-    .filter((friend) => relationships[friend.uid] !== "blocked")
-    .map((friend) =>
-      friend.isDuo && !inParty
-        ? { ...friend, presence: "online" as const, note: "Online" }
-        : friend,
-    );
-  // Single source of truth: TopBar bell & /notifications both read from useSocialStore.
-  // In M1's "new player" preview state, notifications & badges remain empty/0.
-  const isNewPreview = previewMode === "new";
-  const notifications = isNewPreview
-    ? []
-    : socialNotifications.map((item) => ({
-        ...item,
-        title:
-          showBanglaSample && item.type === "message"
-            ? `${MOCK_BANGLA_NAME_OVERRIDES.nusrat} একটি মেসেজ পাঠিয়েছেন`
-            : showBanglaSample && item.type === "friend_request"
-              ? `${MOCK_BANGLA_NAME_OVERRIDES.kamal} থেকে ফ্রেন্ড রিকোয়েস্ট`
-              : item.title,
+  const isNewPreview = isMockMode && previewMode === "new";
+
+  const me: CurrentPlayer = isMockMode
+    ? (data?.me ?? MOCK_ME_RETURNING)
+    : (authQuery.data?.user ?? GUEST_PLAYER);
+
+  const friends: FriendSummary[] = isMockMode
+    ? (data?.friends ?? [])
+        .filter((friend) => relationships[friend.uid] !== "blocked")
+        .map((friend) =>
+          friend.isDuo && !inParty
+            ? { ...friend, presence: "online" as const, note: "Online" }
+            : friend,
+        )
+    : (liveFriendsQuery.data?.items ?? []).map((item) => ({
+        uid: item.uid,
+        nickname: item.nickname,
+        avatar: item.avatar,
+        level: item.level,
+        presence: item.presence,
+        note: item.note,
+        isDuo: item.isDuo,
+        duoStreakDays: item.duoStreakDays,
+        relationship: item.relationship,
       }));
 
-  const pendingFriendRequestCount = isNewPreview
-    ? 0
-    : Object.values(relationships).filter((rel) => rel === "request_received").length;
+  const notifications = isMockMode
+    ? isNewPreview
+      ? []
+      : socialNotifications.map((item) => ({
+          ...item,
+          title:
+            showBanglaSample && item.type === "message"
+              ? `${MOCK_BANGLA_NAME_OVERRIDES.nusrat} একটি মেসেজ পাঠিয়েছেন`
+              : showBanglaSample && item.type === "friend_request"
+                ? `${MOCK_BANGLA_NAME_OVERRIDES.kamal} থেকে ফ্রেন্ড রিকোয়েস্ট`
+                : item.title,
+        }))
+    : (liveNotificationsQuery.data?.items ?? []).map(mapNotificationDtoToItem);
+
+  const unreadNotificationCount = isMockMode
+    ? undefined
+    : (liveNotificationsQuery.data?.unreadCount ?? 0);
+
+  const pendingFriendRequestCount = isMockMode
+    ? isNewPreview
+      ? 0
+      : Object.values(relationships).filter((rel) => rel === "request_received").length
+    : (liveIncomingQuery.data?.items.length ?? 0);
 
   const badges = {
     friends: pendingFriendRequestCount,
-    chat: isNewPreview ? 0 : (unreadMessagesQuery.data?.totalUnread ?? data?.unreadMessageCount ?? 0),
+    chat: isMockMode
+      ? isNewPreview
+        ? 0
+        : (unreadMessagesQuery.data?.totalUnread ?? data?.unreadMessageCount ?? 0)
+      : (unreadMessagesQuery.data?.totalUnread ?? 0),
   };
 
   const handleInvite = (friend: FriendSummary) => {
     const nowInvited = toggleFriendInvite(friend.uid);
     pushToast(
       nowInvited
-        ? `Invite sent to ${friend.nickname} (mock preview)`
-        : `Invite to ${friend.nickname} cancelled (mock preview)`,
+        ? `Invite sent to ${friend.nickname}${isMockMode ? " (mock preview)" : ""}`
+        : `Invite to ${friend.nickname} cancelled${isMockMode ? " (mock preview)" : ""}`,
       "success",
     );
   };
 
   const title = resolveTitle(pathname, pageTitle);
+  const friendsLoading = isMockMode
+    ? previewMode === "loading"
+    : isAuthedLive && liveFriendsQuery.isLoading;
 
   return (
     <div className={cn("min-h-dvh bg-bg-base", !hideFriendsPanel && "dv-shell-has-friends")}>
@@ -155,6 +222,7 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
         title={title}
         me={me}
         notifications={notifications}
+        unreadCountOverride={unreadNotificationCount}
         showMobileMic={keyboardOpen}
       />
 
@@ -175,7 +243,7 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
       {!hideFriendsPanel && (
         <FriendsPanel
           friends={friends}
-          isLoading={previewMode === "loading"}
+          isLoading={friendsLoading}
           invitedMap={invitedMap}
           onInvite={handleInvite}
           hasBottomBar={hasBottomBar}

@@ -8,6 +8,13 @@ import { Avatar } from "@/components/shared/avatar";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  useAcceptFriendRequestMutation,
+  useDeclineFriendRequestMutation,
+  useMarkNotificationReadMutation,
+} from "@/features/social/hooks/use-social-queries";
+import { DuoVerseApiError } from "@/lib/api/client";
+import { isMockMode } from "@/lib/env";
 import { useGlobalShortcuts } from "@/lib/hooks/use-global-shortcuts";
 import { ROUTES } from "@/lib/constants/routes";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
@@ -24,10 +31,17 @@ interface TopBarProps {
   title: string;
   me: CurrentPlayer;
   notifications: NotificationItem[];
+  unreadCountOverride?: number;
   showMobileMic: boolean;
 }
 
-export function TopBar({ title, me, notifications, showMobileMic }: TopBarProps) {
+export function TopBar({
+  title,
+  me,
+  notifications,
+  unreadCountOverride,
+  showMobileMic,
+}: TopBarProps) {
   const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchValue, setSearchValue] = useState("");
@@ -41,6 +55,9 @@ export function TopBar({ title, me, notifications, showMobileMic }: TopBarProps)
   const acceptFriendReq = useSocialStore((s) => s.acceptFriendReq);
   const declineFriendReq = useSocialStore((s) => s.declineFriendReq);
   const markNotificationRead = useSocialStore((s) => s.markNotificationRead);
+  const acceptFriendReqMut = useAcceptFriendRequestMutation();
+  const declineFriendReqMut = useDeclineFriendRequestMutation();
+  const markNotificationReadMut = useMarkNotificationReadMutation();
   const setActiveRoom = useInviteBannerStore((s) => s.setActiveRoom);
   const initRoom = useRoomSessionStore((s) => s.initRoom);
 
@@ -48,7 +65,7 @@ export function TopBar({ title, me, notifications, showMobileMic }: TopBarProps)
   const muted = useVoiceStore((s) => s.muted);
   const { toggleMute } = useVoiceSession();
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = unreadCountOverride ?? notifications.filter((n) => !n.read).length;
 
   useGlobalShortcuts({
     enabled: shortcutsEnabled,
@@ -153,15 +170,31 @@ export function TopBar({ title, me, notifications, showMobileMic }: TopBarProps)
                       <div className="ml-[52px] mt-2 flex gap-2">
                         <Button
                           size="sm"
-                          onClick={() => {
-                            const res = acceptFriendReq(item.actor!.uid);
-                            if (res.ok) {
-                              pushToast(
-                                `Accepted ${item.actor!.nickname}’s request (mock preview)`,
-                                "success",
-                              );
-                            } else {
-                              pushToast(res.reason, "error");
+                          loading={acceptFriendReqMut.isPending}
+                          onClick={async () => {
+                            if (isMockMode) {
+                              const res = acceptFriendReq(item.actor!.uid);
+                              if (res.ok) {
+                                pushToast(
+                                  `Accepted ${item.actor!.nickname}’s request (mock preview)`,
+                                  "success",
+                                );
+                              } else {
+                                pushToast(res.reason, "error");
+                              }
+                            } else if (item.requestId) {
+                              try {
+                                await acceptFriendReqMut.mutateAsync(item.requestId);
+                                await markNotificationReadMut.mutateAsync(item.id).catch(() => {});
+                                pushToast(`Accepted ${item.actor!.nickname}’s request`, "success");
+                              } catch (err) {
+                                pushToast(
+                                  err instanceof DuoVerseApiError
+                                    ? err.message
+                                    : "Could not accept request.",
+                                  "error",
+                                );
+                              }
                             }
                             closePopover();
                           }}
@@ -171,10 +204,26 @@ export function TopBar({ title, me, notifications, showMobileMic }: TopBarProps)
                         <Button
                           size="sm"
                           variant="secondary"
-                          onClick={() => {
-                            const res = declineFriendReq(item.actor!.uid);
-                            if (res.ok) {
-                              pushToast("Friend request declined (mock preview)", "info");
+                          loading={declineFriendReqMut.isPending}
+                          onClick={async () => {
+                            if (isMockMode) {
+                              const res = declineFriendReq(item.actor!.uid);
+                              if (res.ok) {
+                                pushToast("Friend request declined (mock preview)", "info");
+                              }
+                            } else if (item.requestId) {
+                              try {
+                                await declineFriendReqMut.mutateAsync(item.requestId);
+                                await markNotificationReadMut.mutateAsync(item.id).catch(() => {});
+                                pushToast("Friend request declined", "info");
+                              } catch (err) {
+                                pushToast(
+                                  err instanceof DuoVerseApiError
+                                    ? err.message
+                                    : "Could not decline request.",
+                                  "error",
+                                );
+                              }
                             }
                             closePopover();
                           }}
@@ -197,7 +246,11 @@ export function TopBar({ title, me, notifications, showMobileMic }: TopBarProps)
                               const code = item.roomCode ?? "K7QM4X";
                               setActiveRoom({ code, gameId: "tic-tac-toe" });
                               initRoom(code, "tic-tac-toe");
-                              markNotificationRead(item.id);
+                              if (isMockMode) {
+                                markNotificationRead(item.id);
+                              } else {
+                                void markNotificationReadMut.mutateAsync(item.id).catch(() => {});
+                              }
                               closePopover();
                               router.push(ROUTES.room(code));
                             }}

@@ -2,69 +2,224 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  acceptDuoRequestWithApi,
+  acceptFriendRequestWithApi,
+  blockPlayerWithApi,
+  cancelDuoRequestWithApi,
+  cancelFriendRequestWithApi,
+  declineDuoRequestWithApi,
+  declineFriendRequestWithApi,
+  endDuoWithApi,
   fetchBlockedWithApi,
   fetchDuoWithApi,
+  fetchFriendRequestsWithApi,
   fetchFriendsWithApi,
   fetchMyReportsWithApi,
   fetchNotificationsWithApi,
   fetchSettingsWithApi,
   markAllNotificationsReadWithApi,
   markNotificationReadWithApi,
+  searchPlayersWithApi,
+  sendDuoRequestWithApi,
+  sendFriendRequestWithApi,
+  submitReportWithApi,
+  unblockPlayerWithApi,
+  unfriendWithApi,
   updateSettingsWithApi,
 } from "@/lib/api/social";
 import { isMockMode } from "@/lib/env";
-import type { SettingsDTO } from "@duoverse/contracts";
+import type { ReportReason, SettingsDTO } from "@duoverse/contracts";
 
 export const SOCIAL_QUERY_KEYS = {
   friends: ["friends"] as const,
+  friendRequests: (direction: "incoming" | "outgoing") => ["friend-requests", direction] as const,
   duo: ["duo"] as const,
   blocked: ["blocks"] as const,
   reports: ["my-reports"] as const,
   notifications: (filter: "all" | "unread") => ["notifications", filter] as const,
   settings: ["settings"] as const,
+  searchPlayers: (q: string) => ["players-search", q] as const,
 };
 
 /**
  * Progressive TanStack Query hooks for `NEXT_PUBLIC_API_MODE=http`.
  * Disabled in `mock` mode so all M0–M10 local previews stay intact.
  */
-export function useFriendsQuery() {
+export function useFriendsQuery(enabled = true) {
   return useQuery({
     queryKey: SOCIAL_QUERY_KEYS.friends,
     queryFn: fetchFriendsWithApi,
-    enabled: !isMockMode,
+    enabled: !isMockMode && enabled,
   });
 }
 
-export function useDuoQuery() {
+export function useFriendRequestsQuery(direction: "incoming" | "outgoing", enabled = true) {
+  return useQuery({
+    queryKey: SOCIAL_QUERY_KEYS.friendRequests(direction),
+    queryFn: () => fetchFriendRequestsWithApi(direction),
+    enabled: !isMockMode && enabled,
+  });
+}
+
+export function useSearchPlayersQuery(query: string, enabled = true) {
+  const trimmed = query.trim();
+  return useQuery({
+    queryKey: SOCIAL_QUERY_KEYS.searchPlayers(trimmed),
+    queryFn: () => searchPlayersWithApi(trimmed, 20),
+    enabled: !isMockMode && enabled && trimmed.length >= 3,
+  });
+}
+
+export function useDuoQuery(enabled = true) {
   return useQuery({
     queryKey: SOCIAL_QUERY_KEYS.duo,
     queryFn: fetchDuoWithApi,
-    enabled: !isMockMode,
+    enabled: !isMockMode && enabled,
   });
 }
 
-export function useBlockedQuery() {
+export function useBlockedQuery(enabled = true) {
   return useQuery({
     queryKey: SOCIAL_QUERY_KEYS.blocked,
     queryFn: fetchBlockedWithApi,
-    enabled: !isMockMode,
+    enabled: !isMockMode && enabled,
   });
 }
 
-export function useMyReportsQuery() {
+export function useMyReportsQuery(enabled = true) {
   return useQuery({
     queryKey: SOCIAL_QUERY_KEYS.reports,
     queryFn: fetchMyReportsWithApi,
-    enabled: !isMockMode,
+    enabled: !isMockMode && enabled,
   });
 }
 
-export function useNotificationsQuery(filter: "all" | "unread" = "all") {
+export function useNotificationsQuery(filter: "all" | "unread" = "all", enabled = true) {
   return useQuery({
     queryKey: SOCIAL_QUERY_KEYS.notifications(filter),
     queryFn: () => fetchNotificationsWithApi(filter),
-    enabled: !isMockMode,
+    enabled: !isMockMode && enabled,
+  });
+}
+
+function useInvalidateSocialKeys() {
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.friends });
+    void queryClient.invalidateQueries({ queryKey: ["friend-requests"] });
+    void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.duo });
+    void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.blocked });
+    void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    void queryClient.invalidateQueries({ queryKey: ["players-search"] });
+  };
+}
+
+export function useSendFriendRequestMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: sendFriendRequestWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useAcceptFriendRequestMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: acceptFriendRequestWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeclineFriendRequestMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: declineFriendRequestWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useCancelFriendRequestMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: cancelFriendRequestWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useUnfriendMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: unfriendWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useSendDuoRequestMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: sendDuoRequestWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useAcceptDuoRequestMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: acceptDuoRequestWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeclineDuoRequestMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: declineDuoRequestWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useCancelDuoRequestMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: cancelDuoRequestWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useEndDuoMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: endDuoWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useBlockPlayerMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: blockPlayerWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useUnblockPlayerMutation() {
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: unblockPlayerWithApi,
+    onSuccess: invalidate,
+  });
+}
+
+export function useSubmitReportMutation() {
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidateSocialKeys();
+  return useMutation({
+    mutationFn: (input: { targetUid: string; reason: ReportReason; note: string; alsoBlock: boolean }) =>
+      submitReportWithApi(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.reports });
+      invalidate();
+    },
   });
 }
 

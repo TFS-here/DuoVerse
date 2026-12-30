@@ -11,24 +11,52 @@ import { MockNotice } from "@/components/shared/mock-notice";
 import { ReportDialog } from "@/components/shared/report-dialog";
 import { SectionHeader } from "@/components/shared/section-header";
 import { Button } from "@/components/ui/button";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { FriendsSubnav } from "@/features/social/components/friends-subnav";
 import { InviteFriendDialog } from "@/features/social/components/invite-friend-dialog";
 import { useOpenConversationMutation } from "@/features/messaging/hooks/use-messaging-queries";
 import { formatPresenceLabel, mapMessagingError } from "@/features/messaging/messaging-logic";
+import {
+  useBlockedQuery,
+  useBlockPlayerMutation,
+  useEndDuoMutation,
+  useFriendsQuery,
+  useSubmitReportMutation,
+  useUnblockPlayerMutation,
+  useUnfriendMutation,
+} from "@/features/social/hooks/use-social-queries";
 import { DuoVerseApiError } from "@/lib/api/client";
 import { GAME_REGISTRY } from "@/games/registry";
 import { ROUTES } from "@/lib/constants/routes";
+import { isMockMode } from "@/lib/env";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
-import type { SocialDirectoryProfile } from "@/mocks/fixtures/social";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
 import { useToastStore } from "@/stores/use-toast-store";
-import type { GameId, PlayerCard } from "@/types";
+import type { GameId, PlayerCard, Relationship } from "@/types";
+
+interface FriendRowModel extends PlayerCard {
+  note: string;
+  isDuo?: boolean;
+  duoStreakDays?: number;
+  relationship: Relationship;
+}
 
 export function FriendsListView() {
   const router = useRouter();
+  const authQuery = useAuthSession();
+  const isAuthedLive = !isMockMode && Boolean(authQuery.data?.user);
+
   const openConversation = useOpenConversationMutation();
+  const liveFriendsQuery = useFriendsQuery(isAuthedLive);
+  const liveBlockedQuery = useBlockedQuery(isAuthedLive);
+  const unfriendMut = useUnfriendMutation();
+  const endDuoMut = useEndDuoMutation();
+  const blockMut = useBlockPlayerMutation();
+  const unblockMut = useUnblockPlayerMutation();
+  const submitReportMut = useSubmitReportMutation();
+
   const directory = useSocialStore((s) => s.directory);
   const relationships = useSocialStore((s) => s.relationships);
   const duoStreakDays = useSocialStore((s) => s.duoStreakDays);
@@ -44,23 +72,65 @@ export function FriendsListView() {
   const initRoom = useRoomSessionStore((s) => s.initRoom);
   const pushToast = useToastStore((s) => s.push);
 
-  const [inviteTarget, setInviteTarget] = useState<SocialDirectoryProfile | null>(null);
-  const [confirmUnfriend, setConfirmUnfriend] = useState<SocialDirectoryProfile | null>(null);
-  const [confirmBlock, setConfirmBlock] = useState<SocialDirectoryProfile | null>(null);
-  const [confirmEndDuo, setConfirmEndDuo] = useState<SocialDirectoryProfile | null>(null);
-  const [reportTarget, setReportTarget] = useState<SocialDirectoryProfile | null>(null);
+  const [inviteTarget, setInviteTarget] = useState<FriendRowModel | null>(null);
+  const [confirmUnfriend, setConfirmUnfriend] = useState<FriendRowModel | null>(null);
+  const [confirmBlock, setConfirmBlock] = useState<FriendRowModel | null>(null);
+  const [confirmEndDuo, setConfirmEndDuo] = useState<FriendRowModel | null>(null);
+  const [reportTarget, setReportTarget] = useState<FriendRowModel | null>(null);
   const [showBlocked, setShowBlocked] = useState(false);
 
-  const allProfiles = Object.values(directory).filter((p) => !p.blockedMe);
-  const friendProfiles = allProfiles.filter((p) => {
-    const rel = relationships[p.uid];
-    return rel === "friend" || rel === "duo" || rel === "duo_sent" || rel === "duo_received";
-  });
-  const duoProfile = friendProfiles.find((p) => relationships[p.uid] === "duo") ?? null;
+  if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
+    return (
+      <div className="mx-auto max-w-[1000px] space-y-6">
+        <FriendsSubnav />
+        <EmptyState
+          message="Sign in to view your friends list."
+          action={
+            <Button asChild>
+              <Link href={ROUTES.login}>Log in</Link>
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const friendProfiles: FriendRowModel[] = isMockMode
+    ? Object.values(directory)
+        .filter((p) => {
+          const rel = relationships[p.uid];
+          return (
+            !p.blockedMe &&
+            (rel === "friend" || rel === "duo" || rel === "duo_sent" || rel === "duo_received")
+          );
+        })
+        .map((p) => ({
+          ...p,
+          note: p.note,
+          isDuo: relationships[p.uid] === "duo",
+          duoStreakDays: relationships[p.uid] === "duo" ? duoStreakDays : undefined,
+          relationship: relationships[p.uid] ?? "friend",
+        }))
+    : (liveFriendsQuery.data?.items ?? []).map((item) => ({
+        uid: item.uid,
+        nickname: item.nickname,
+        avatar: item.avatar,
+        level: item.level,
+        presence: item.presence,
+        note: item.note,
+        isDuo: item.isDuo || item.relationship === "duo",
+        duoStreakDays: item.duoStreakDays,
+        relationship: item.relationship,
+      }));
+
+  const blockedProfiles: PlayerCard[] = isMockMode
+    ? Object.values(directory).filter((p) => !p.blockedMe && relationships[p.uid] === "blocked")
+    : (liveBlockedQuery.data?.items ?? []);
+
+  const duoProfile = friendProfiles.find((p) => p.isDuo) ?? null;
   const nonDuoFriends = friendProfiles.filter((p) => p.uid !== duoProfile?.uid);
   const onlineFriends = nonDuoFriends.filter((p) => p.presence !== "offline");
   const offlineFriends = nonDuoFriends.filter((p) => p.presence === "offline");
-  const blockedProfiles = allProfiles.filter((p) => relationships[p.uid] === "blocked");
 
   const handleSendInvite = (friend: PlayerCard, gameId: GameId) => {
     const code = generatePreviewRoomCode();
@@ -71,16 +141,17 @@ export function FriendsListView() {
     }
     setInviteTarget(null);
     pushToast(
-      `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code} (mock preview)`,
+      `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code}${isMockMode ? " (mock preview)" : ""}`,
       "success",
     );
   };
 
-  const renderFriendRow = (person: SocialDirectoryProfile, isDuo = false) => {
-    const rel = relationships[person.uid];
+  const renderFriendRow = (person: FriendRowModel, isDuo = false) => {
+    const rel = person.relationship;
     const isInvited = Boolean(invitedUids[person.uid]);
     const isOffline = person.presence === "offline";
     const isInMatch = person.presence === "in_match";
+    const streak = person.duoStreakDays ?? 0;
 
     return (
       <div
@@ -122,7 +193,7 @@ export function FriendsListView() {
               </div>
               <span className="block text-xs font-medium text-text-muted">
                 {person.note}
-                {isDuo ? ` · ${duoStreakDays}-day streak together` : ""} ·{" "}
+                {isDuo ? ` · ${streak}-day streak together` : ""} ·{" "}
                 <span className="dv-mono">{person.uid}</span>
               </span>
             </div>
@@ -223,16 +294,14 @@ export function FriendsListView() {
     <div className="mx-auto max-w-[1000px] space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <FriendsSubnav />
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setShowBlocked((prev) => !prev)}
-        >
+        <Button size="sm" variant="ghost" onClick={() => setShowBlocked((prev) => !prev)}>
           Blocked ({blockedProfiles.length})
         </Button>
       </div>
 
-      <MockNotice message="Mock social graph — friendships, Duo status, blocks, and reports run locally only. Client-side blocking is for UI preview and does not provide real security." />
+      {isMockMode && (
+        <MockNotice message="Mock social graph — friendships, Duo status, blocks, and reports run locally only. Client-side blocking is for UI preview and does not provide real security." />
+      )}
 
       {showBlocked && (
         <section
@@ -259,10 +328,23 @@ export function FriendsListView() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => {
-                      const res = unblock(person.uid);
-                      if (res.ok) {
-                        pushToast(`Unblocked ${person.nickname} (mock preview)`, "success");
+                    loading={unblockMut.isPending}
+                    onClick={async () => {
+                      if (isMockMode) {
+                        const res = unblock(person.uid);
+                        if (res.ok) {
+                          pushToast(`Unblocked ${person.nickname} (mock preview)`, "success");
+                        }
+                        return;
+                      }
+                      try {
+                        await unblockMut.mutateAsync(person.uid);
+                        pushToast(`Unblocked ${person.nickname}`, "success");
+                      } catch (err) {
+                        pushToast(
+                          err instanceof DuoVerseApiError ? err.message : "Could not unblock player.",
+                          "error",
+                        );
                       }
                     }}
                   >
@@ -275,7 +357,9 @@ export function FriendsListView() {
         </section>
       )}
 
-      {friendProfiles.length === 0 ? (
+      {!isMockMode && liveFriendsQuery.isLoading ? (
+        <div className="dv-skeleton h-28 rounded-[var(--radius-lg)]" aria-busy="true" />
+      ) : friendProfiles.length === 0 ? (
         <EmptyState
           message="No friends yet. Add someone by their player ID or nickname."
           action={
@@ -325,13 +409,25 @@ export function FriendsListView() {
       <ConfirmDialog
         open={Boolean(confirmUnfriend)}
         title={`Unfriend ${confirmUnfriend?.nickname ?? ""}?`}
-        description="Ends any Duo; chat becomes read-only. (Mock preview)"
+        description="Ends any Duo; chat becomes read-only."
         confirmLabel="Unfriend"
         cancelLabel="Cancel"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (confirmUnfriend) {
-            const res = unfriendPlayer(confirmUnfriend.uid);
-            if (res.ok) pushToast(`Removed ${confirmUnfriend.nickname} from friends (mock preview)`, "info");
+            if (isMockMode) {
+              const res = unfriendPlayer(confirmUnfriend.uid);
+              if (res.ok) pushToast(`Removed ${confirmUnfriend.nickname} from friends (mock preview)`, "info");
+            } else {
+              try {
+                await unfriendMut.mutateAsync(confirmUnfriend.uid);
+                pushToast(`Removed ${confirmUnfriend.nickname} from friends`, "info");
+              } catch (err) {
+                pushToast(
+                  err instanceof DuoVerseApiError ? err.message : "Could not unfriend player.",
+                  "error",
+                );
+              }
+            }
           }
           setConfirmUnfriend(null);
         }}
@@ -341,13 +437,25 @@ export function FriendsListView() {
       <ConfirmDialog
         open={Boolean(confirmEndDuo)}
         title="End Duo?"
-        description="Your streak and Duo stats reset, while match history stays. You remain ordinary friends. (Mock preview)"
+        description="Your streak and Duo stats reset, while match history stays. You remain ordinary friends."
         confirmLabel="End Duo"
         cancelLabel="Keep Duo"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (confirmEndDuo) {
-            const res = endActiveDuo(confirmEndDuo.uid);
-            if (res.ok) pushToast(`Ended Duo with ${confirmEndDuo.nickname} (mock preview)`, "info");
+            if (isMockMode) {
+              const res = endActiveDuo(confirmEndDuo.uid);
+              if (res.ok) pushToast(`Ended Duo with ${confirmEndDuo.nickname} (mock preview)`, "info");
+            } else {
+              try {
+                await endDuoMut.mutateAsync();
+                pushToast(`Ended Duo with ${confirmEndDuo.nickname}`, "info");
+              } catch (err) {
+                pushToast(
+                  err instanceof DuoVerseApiError ? err.message : "Could not end Duo.",
+                  "error",
+                );
+              }
+            }
           }
           setConfirmEndDuo(null);
         }}
@@ -357,13 +465,25 @@ export function FriendsListView() {
       <ConfirmDialog
         open={Boolean(confirmBlock)}
         title={`Block ${confirmBlock?.nickname ?? ""}?`}
-        description="Removes friendship and Duo, and hides the chat. Note: client-side blocking is a mock UI preview only."
+        description="Removes friendship and Duo, and hides the chat."
         confirmLabel="Block player"
         cancelLabel="Cancel"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (confirmBlock) {
-            const res = block(confirmBlock.uid);
-            if (res.ok) pushToast(`Blocked ${confirmBlock.nickname} (mock preview)`, "info");
+            if (isMockMode) {
+              const res = block(confirmBlock.uid);
+              if (res.ok) pushToast(`Blocked ${confirmBlock.nickname} (mock preview)`, "info");
+            } else {
+              try {
+                await blockMut.mutateAsync(confirmBlock.uid);
+                pushToast(`Blocked ${confirmBlock.nickname}`, "info");
+              } catch (err) {
+                pushToast(
+                  err instanceof DuoVerseApiError ? err.message : "Could not block player.",
+                  "error",
+                );
+              }
+            }
           }
           setConfirmBlock(null);
         }}
@@ -376,15 +496,38 @@ export function FriendsListView() {
           targetName={reportTarget.nickname}
           targetUid={reportTarget.uid}
           onClose={() => setReportTarget(null)}
-          onSubmit={({ reason, note, alsoBlock }) => {
-            submitReport({ targetUid: reportTarget.uid, reason, note, alsoBlock });
-            pushToast(
-              alsoBlock
-                ? `Report sent and ${reportTarget.nickname} blocked (mock preview)`
-                : "Report sent (mock preview)",
-              "success",
-            );
-            setReportTarget(null);
+          onSubmit={async ({ reason, note, alsoBlock }) => {
+            if (isMockMode) {
+              submitReport({ targetUid: reportTarget.uid, reason, note, alsoBlock });
+              pushToast(
+                alsoBlock
+                  ? `Report sent and ${reportTarget.nickname} blocked (mock preview)`
+                  : "Report sent (mock preview)",
+                "success",
+              );
+              setReportTarget(null);
+              return;
+            }
+            try {
+              await submitReportMut.mutateAsync({
+                targetUid: reportTarget.uid,
+                reason,
+                note,
+                alsoBlock,
+              });
+              pushToast(
+                alsoBlock
+                  ? `Report sent and ${reportTarget.nickname} blocked`
+                  : "Report sent",
+                "success",
+              );
+              setReportTarget(null);
+            } catch (err) {
+              pushToast(
+                err instanceof DuoVerseApiError ? err.message : "Could not send report.",
+                "error",
+              );
+            }
           }}
         />
       )}
