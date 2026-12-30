@@ -1317,6 +1317,7 @@ export class RoomsService {
         title: `${inviter.nickname ?? "Friend"} invited you to play`,
         subtitle: `Room ${roomCode}`,
         actorUid: inviterUid,
+        roomCode,
         requestId: created.record.id,
         dedupeKey: `room-inv:${created.record.id}`,
         now,

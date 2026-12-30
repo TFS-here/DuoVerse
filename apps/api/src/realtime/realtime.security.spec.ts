@@ -32,6 +32,7 @@ import type {
 import { DEFAULT_PRIVACY_SETTINGS } from "../social/social.types";
 import { DistributedTimerService } from "./distributed-timer.service";
 import { MatchEngineService } from "./match-engine.service";
+import { RoomsController } from "./rooms.controller";
 import { MatchmakingService } from "./matchmaking.service";
 import { OutboxRelayService } from "./outbox-relay.service";
 import { PresenceService } from "./presence.service";
@@ -805,7 +806,7 @@ function createHarness() {
   const settings = new Map<string, PrivacySettingsRecord>();
   const friends = new Set<string>();
   const blocks = new Set<string>();
-  const notifications: Array<{ recipientUid: string; type: string }> = [];
+  const notifications: Array<{ recipientUid: string; type: string; roomCode?: string | null }> = [];
 
   const seed = (uid: string, nickname: string, patch: Partial<SocialUserRecord> = {}) => {
     const u: SocialUserRecord = {
@@ -843,7 +844,11 @@ function createHarness() {
           const [l, h] = k.split(":") as [string, string];
           return l === uid ? h : l;
         }),
-    createNotification: async (input: { recipientUid: string; type: string }) => {
+    createNotification: async (input: {
+      recipientUid: string;
+      type: string;
+      roomCode?: string | null;
+    }) => {
       notifications.push(input);
       return input;
     },
@@ -2247,4 +2252,30 @@ test("F-14: invalid_input maps to 500 INTERNAL_ERROR and stale active-room point
   const recreated = await rooms.createRoom(alice.uid, "tic-tac-toe");
   assert.notEqual(recreated.code, created.code);
   assert.equal(await kv.getUserActiveRoom(alice.uid), recreated.code);
+});
+
+test("HTTP room invites persist roomCode on notifications and emit room:invite_received", async () => {
+  const { rooms, alice, bob, notifications, makeFriend } = createHarness();
+  makeFriend(alice.uid, bob.uid);
+  const created = await rooms.createRoom(alice.uid, "tic-tac-toe");
+  const emitted: Array<{ targetUid: string; roomCode: string }> = [];
+  const fakeGateway = {
+    emitRoomInviteReceived(targetUid: string, invite: { roomCode: string }) {
+      emitted.push({ targetUid, roomCode: invite.roomCode });
+    },
+  } as unknown as RealtimeGateway;
+
+  const controller = new RoomsController(rooms, fakeGateway);
+  const invite = await controller.invite(
+    { auth: { user: { uid: alice.uid } } } as never,
+    created.code,
+    { targetUid: bob.uid },
+  );
+
+  assert.equal(invite.roomCode, created.code);
+  assert.deepEqual(emitted, [{ targetUid: bob.uid, roomCode: created.code }]);
+  const notif = notifications.find(
+    (n) => n.recipientUid === bob.uid && n.type === "room_invite",
+  );
+  assert.equal(notif?.roomCode, created.code);
 });

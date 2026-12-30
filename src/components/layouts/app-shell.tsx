@@ -1,16 +1,17 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { DesktopRail } from "@/components/layouts/desktop-rail";
 import { FriendsPanel } from "@/components/layouts/friends-panel";
 import { MobileTabBar } from "@/components/layouts/mobile-tab-bar";
 import { TopBar } from "@/components/layouts/top-bar";
-import { ROUTES_WITHOUT_FRIENDS_PANEL } from "@/lib/constants/routes";
+import { ROUTES, ROUTES_WITHOUT_FRIENDS_PANEL } from "@/lib/constants/routes";
 import { useIsVirtualKeyboardOpen } from "@/lib/hooks/use-visual-viewport";
 import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { useHomeDashboard } from "@/features/home/hooks/use-home-dashboard";
 import { useUnreadMessagesQuery } from "@/features/messaging/hooks/use-messaging-queries";
+import { IncomingInviteDialog } from "@/features/realtime/components/incoming-invite-dialog";
 import { useRealtimeSession } from "@/features/realtime/hooks/use-realtime-session";
 import {
   useFriendRequestsQuery,
@@ -18,6 +19,8 @@ import {
   useNotificationsQuery,
 } from "@/features/social/hooks/use-social-queries";
 import { mapNotificationDtoToItem } from "@/features/social/social-mappers";
+import { DuoVerseApiError } from "@/lib/api/client";
+import { createLiveRoom, sendLiveRoomInvite } from "@/lib/api/games";
 import { isMockMode } from "@/lib/env";
 import {
   MOCK_BANGLA_NAME_OVERRIDES,
@@ -26,6 +29,7 @@ import {
 } from "@/mocks/fixtures/home";
 import { useDevMockStore } from "@/stores/use-dev-mock-store";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
+import { useRealtimeStore } from "@/stores/use-realtime-store";
 import { isFocusRoomStatus, useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
 import { useToastStore } from "@/stores/use-toast-store";
@@ -90,6 +94,7 @@ function resolveTitle(pathname: string, explicit?: string): string {
 }
 
 export function AppShell({ pageTitle, children }: AppShellProps) {
+  const router = useRouter();
   const pathname = usePathname();
   const keyboardOpen = useIsVirtualKeyboardOpen();
   const previewMode = useDevMockStore((s) => s.previewMode);
@@ -98,6 +103,7 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
   const inParty = useVoiceStore((s) => s.inParty);
   const seedMockParty = useVoiceStore((s) => s.seedMockParty);
   const activeRoom = useInviteBannerStore((s) => s.activeRoom);
+  const setActiveRoom = useInviteBannerStore((s) => s.setActiveRoom);
   const invitedMap = useInviteBannerStore((s) => s.invitedUids);
   const toggleFriendInvite = useInviteBannerStore((s) => s.toggleFriendInvite);
   const roomStatus = useRoomSessionStore((s) => s.status);
@@ -200,13 +206,38 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
   };
 
   const handleInvite = (friend: FriendSummary) => {
-    const nowInvited = toggleFriendInvite(friend.uid);
-    pushToast(
-      nowInvited
-        ? `Invite sent to ${friend.nickname}${isMockMode ? " (mock preview)" : ""}`
-        : `Invite to ${friend.nickname} cancelled${isMockMode ? " (mock preview)" : ""}`,
-      "success",
-    );
+    if (isMockMode) {
+      const nowInvited = toggleFriendInvite(friend.uid);
+      pushToast(
+        nowInvited
+          ? `Invite sent to ${friend.nickname} (mock preview)`
+          : `Invite to ${friend.nickname} cancelled (mock preview)`,
+        "success",
+      );
+      return;
+    }
+
+    void (async () => {
+      try {
+        const existingRoom = useRealtimeStore.getState().liveRoom;
+        const room =
+          existingRoom && existingRoom.status === "waiting"
+            ? existingRoom
+            : await createLiveRoom(activeRoom?.gameId ?? "tic-tac-toe");
+        await sendLiveRoomInvite(room.code, friend.uid);
+        useRealtimeStore.getState().applyRoomState(room);
+        setActiveRoom({ code: room.code, gameId: room.gameId });
+        pushToast(`Invited ${friend.nickname} to room ${room.code}`, "success");
+        if (pathname.toUpperCase() !== ROUTES.room(room.code).toUpperCase()) {
+          router.push(ROUTES.room(room.code));
+        }
+      } catch (err) {
+        pushToast(
+          err instanceof DuoVerseApiError ? err.message : "Could not send invite.",
+          "error",
+        );
+      }
+    })();
   };
 
   const title = resolveTitle(pathname, pageTitle);
@@ -251,6 +282,7 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
       )}
 
       <MobileTabBar badges={badges} hidden={keyboardOpen} />
+      {!isMockMode && <IncomingInviteDialog />}
     </div>
   );
 }

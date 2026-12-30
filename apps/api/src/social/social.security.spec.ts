@@ -579,6 +579,7 @@ class InMemorySocialRepository implements SocialRepository {
     title: string;
     subtitle: string;
     actorUid?: string | null;
+    roomCode?: string | null;
     requestId?: string | null;
     dedupeKey?: string | null;
     now: Date;
@@ -593,7 +594,7 @@ class InMemorySocialRepository implements SocialRepository {
       title: input.title,
       subtitle: input.subtitle,
       actorUid: input.actorUid ?? null,
-      roomCode: null,
+      roomCode: input.roomCode ?? null,
       roomClosed: false,
       requestId: input.requestId ?? null,
       dedupeKey: input.dedupeKey ?? null,

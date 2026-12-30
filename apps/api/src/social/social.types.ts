@@ -274,6 +274,7 @@ export interface SocialRepository {
     title: string;
     subtitle: string;
     actorUid?: string | null;
+    roomCode?: string | null;
     requestId?: string | null;
     dedupeKey?: string | null;
     now: Date;

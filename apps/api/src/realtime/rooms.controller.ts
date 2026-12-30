@@ -25,6 +25,7 @@ import {
 } from "../auth/auth.guards";
 import { ApiException } from "../common/api-exception";
 import { MatchmakingService } from "./matchmaking.service";
+import { RealtimeGateway } from "./realtime.gateway";
 import { RoomsService } from "./rooms.service";
 
 function parseRoomCode(raw: string): string {
@@ -42,7 +43,10 @@ function parseRoomCode(raw: string): string {
 @Controller("rooms")
 @UseGuards(CsrfOriginGuard, AuthGuard, AccountStatusGuard)
 export class RoomsController {
-  constructor(private readonly rooms: RoomsService) {}
+  constructor(
+    private readonly rooms: RoomsService,
+    private readonly gateway: RealtimeGateway,
+  ) {}
 
   @Post()
   @UseGuards(EmailVerifiedGuard)
@@ -77,7 +81,7 @@ export class RoomsController {
 
   @Post(":code/invites")
   @UseGuards(EmailVerifiedGuard)
-  invite(
+  async invite(
     @Req() req: AuthenticatedRequest,
     @Param("code") rawCode: string,
     @Body() body: unknown,
@@ -90,7 +94,13 @@ export class RoomsController {
         message: "Invalid invitation payload.",
       });
     }
-    return this.rooms.sendInvite(req.auth!.user.uid, parseRoomCode(rawCode), parsed.data.targetUid);
+    const invite = await this.rooms.sendInvite(
+      req.auth!.user.uid,
+      parseRoomCode(rawCode),
+      parsed.data.targetUid,
+    );
+    this.gateway.emitRoomInviteReceived(parsed.data.targetUid, invite);
+    return invite;
   }
 }
 

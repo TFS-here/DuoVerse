@@ -44,12 +44,14 @@ export function mapVoiceError(details: Partial<ApiClientErrorDetails>): VoiceErr
         connectionState: "idle",
         retryable: false,
       };
+    case "VOICE_RESTRICTED":
     case "FEATURE_RESTRICTED":
       return {
         message: details.message ?? "Voice chat is currently restricted on your account.",
         connectionState: "idle",
         retryable: false,
       };
+    case "EMAIL_UNVERIFIED":
     case "EMAIL_NOT_VERIFIED":
       return {
         message: "Verify your email before joining party voice.",

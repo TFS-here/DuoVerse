@@ -37,6 +37,7 @@ import {
   type MatchEndedDeliveryEnvelopeDTO,
   type MatchEndedEventDTO,
   type MessageNewDeliveryEnvelopeDTO,
+  type RoomInviteDTO,
   type RoomStateDTO,
   type SocketAck,
 } from "@duoverse/contracts";
@@ -502,6 +503,11 @@ export class RealtimeGateway
     }
   }
 
+  emitRoomInviteReceived(targetUid: string, invite: RoomInviteDTO): void {
+    if (!this.server) return;
+    this.server.to(`user:${targetUid}`).emit("room:invite_received", { invite });
+  }
+
   private emitRoomState(dto: RoomStateDTO): void {
     if (!this.server) return;
     this.server.to(`room:${dto.code}`).emit("room:state", { room: dto });
@@ -742,7 +748,7 @@ export class RealtimeGateway
       { requireVerified: true },
       async (data, actor) => {
         const invite = await this.rooms.sendInvite(actor.uid, data.code, data.targetUid);
-        this.server.to(`user:${data.targetUid}`).emit("room:invite_received", { invite });
+        this.emitRoomInviteReceived(data.targetUid, invite);
         return { invite };
       },
     );

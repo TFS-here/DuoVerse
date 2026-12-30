@@ -30,6 +30,9 @@ test("mapVoiceError maps authoritative M13.5 error codes cleanly without exposin
   assert.equal(mapVoiceError({ code: "VOICE_FORBIDDEN" }).retryable, false);
   assert.equal(mapVoiceError({ code: "ACCOUNT_SUSPENDED" }).connectionState, "idle");
   assert.equal(mapVoiceError({ code: "FEATURE_RESTRICTED", message: "Voice restricted" }).message, "Voice restricted");
+  assert.equal(mapVoiceError({ code: "VOICE_RESTRICTED", message: "Voice restricted" }).connectionState, "idle");
+  assert.equal(mapVoiceError({ code: "EMAIL_UNVERIFIED" }).retryable, false);
+  assert.equal(mapVoiceError({ code: "EMAIL_NOT_VERIFIED" }).retryable, false);
   assert.equal(mapVoiceError({ code: "RATE_LIMITED", retryAfterSeconds: 12 }).message.includes("12s"), true);
   assert.equal(mapVoiceError({ code: "UNKNOWN_XYZ" }).message.includes("Try again"), true);
 });

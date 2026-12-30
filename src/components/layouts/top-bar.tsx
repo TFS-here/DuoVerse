@@ -13,12 +13,15 @@ import {
   useDeclineFriendRequestMutation,
   useMarkNotificationReadMutation,
 } from "@/features/social/hooks/use-social-queries";
+import { extractRoomCodeFromInvite } from "@/features/social/social-mappers";
 import { DuoVerseApiError } from "@/lib/api/client";
+import { joinLiveRoom } from "@/lib/api/games";
 import { isMockMode } from "@/lib/env";
 import { useGlobalShortcuts } from "@/lib/hooks/use-global-shortcuts";
 import { ROUTES } from "@/lib/constants/routes";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useOverlayStore } from "@/stores/use-overlay-store";
+import { useRealtimeStore } from "@/stores/use-realtime-store";
 import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
 import { useToastStore } from "@/stores/use-toast-store";
@@ -242,17 +245,37 @@ export function TopBar({
                         ) : (
                           <Button
                             size="sm"
-                            onClick={() => {
-                              const code = item.roomCode ?? "K7QM4X";
-                              setActiveRoom({ code, gameId: "tic-tac-toe" });
-                              initRoom(code, "tic-tac-toe");
-                              if (isMockMode) {
-                                markNotificationRead(item.id);
-                              } else {
-                                void markNotificationReadMut.mutateAsync(item.id).catch(() => {});
+                            onClick={async () => {
+                              const code = extractRoomCodeFromInvite(item);
+                              if (!code) {
+                                pushToast("This invitation is missing a valid room code.", "error");
+                                closePopover();
+                                return;
                               }
-                              closePopover();
-                              router.push(ROUTES.room(code));
+                              if (isMockMode) {
+                                setActiveRoom({ code, gameId: "tic-tac-toe" });
+                                initRoom(code, "tic-tac-toe");
+                                markNotificationRead(item.id);
+                                closePopover();
+                                router.push(ROUTES.room(code));
+                                return;
+                              }
+                              try {
+                                const room = await joinLiveRoom(code);
+                                useRealtimeStore.getState().applyRoomState(room);
+                                setActiveRoom({ code: room.code, gameId: room.gameId });
+                                void markNotificationReadMut.mutateAsync(item.id).catch(() => {});
+                                closePopover();
+                                router.push(ROUTES.room(room.code));
+                              } catch (err) {
+                                pushToast(
+                                  err instanceof DuoVerseApiError
+                                    ? err.message
+                                    : "This room is no longer available.",
+                                  "error",
+                                );
+                                closePopover();
+                              }
                             }}
                           >
                             Join room
