@@ -1,4 +1,4 @@
-import { RoomExperienceView } from "@/features/room/components/room-experience-view";
+import { RoomRouteView } from "@/features/room/components/room-route-view";
 
 export const metadata = { title: "Waiting room" };
 
@@ -8,5 +8,5 @@ export default async function RoomPage({
   params: Promise<{ code: string }>;
 }) {
   const { code } = await params;
-  return <RoomExperienceView rawCode={code} />;
+  return <RoomRouteView rawCode={code} />;
 }

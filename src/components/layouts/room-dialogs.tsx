@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { isMockMode } from "@/lib/env";
 import { GAMES, PLAYABLE_GAME_IDS } from "@/lib/constants/games";
 import { roomCodeSchema } from "@/schemas/room.schema";
 import { generatePreviewRoomCode, normalizeRoomCodeInput } from "@/lib/utils/room-code";
@@ -36,7 +37,8 @@ export function CreateRoomDialog({
         <DialogHeader>
           <DialogTitle>Create a room</DialogTitle>
           <DialogDescription>
-            Pick a game. You&apos;ll get a 6-character code to share. (Mock preview)
+            Pick a game. You&apos;ll get a 6-character code to share.
+            {isMockMode ? " (Mock preview)" : ""}
           </DialogDescription>
         </DialogHeader>
 
@@ -107,7 +109,7 @@ export function JoinCodeDialog({ onClose, onJoin }: JoinCodeDialogProps) {
         <DialogHeader>
           <DialogTitle>Join with code</DialogTitle>
           <DialogDescription>
-            Paste or type a 6-character room code. (Mock preview)
+            Paste or type a 6-character room code.{isMockMode ? " (Mock preview)" : ""}
           </DialogDescription>
         </DialogHeader>
 
