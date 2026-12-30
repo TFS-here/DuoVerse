@@ -1,4 +1,5 @@
 import { type MiddlewareConsumer, Module, type NestModule } from "@nestjs/common";
+import { AdminModule } from "./admin/admin.module";
 import { AuthModule } from "./auth/auth.module";
 import { CacheModule } from "./cache/cache.module";
 import { CommonModule } from "./common/common.module";
@@ -26,6 +27,7 @@ import { VoiceModule } from "./voice/voice.module";
     DatabaseModule,
     CacheModule,
     AuthModule,
+    AdminModule,
     SocialModule,
     MessagingModule,
     GamesModule,

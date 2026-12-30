@@ -6,11 +6,11 @@ import {
   ConversationRemovedEventSchema,
   ConversationUpdatedEventSchema,
   MatchEndedDeliveryEnvelopeSchema,
+  MatchmakingMatchedEventSchema,
   MessageDeliveredEventSchema,
   MessageNewDeliveryEnvelopeSchema,
   MessageReadReceiptEventSchema,
   type AuthSessionResponseDTO,
-  type MatchmakingMatchedEventDTO,
   type Presence,
   type PresenceUpdateEventDTO,
   type RoomChatMessageDTO,
@@ -136,8 +136,16 @@ export function useRealtimeSession(enabled = true) {
       }
     });
 
-    const unsubMatched = socket.on<MatchmakingMatchedEventDTO>("matchmaking:matched", () => {
-      useRealtimeStore.getState().setMatchmakingStatus({ status: "matched" });
+    const unsubMatched = socket.on<unknown>("matchmaking:matched", (rawPayload) => {
+      const parsed = MatchmakingMatchedEventSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+      const rt = useRealtimeStore.getState();
+      rt.setMatchmakingStatus({ status: "matched", gameId: parsed.data.gameId });
+      rt.setMatchedRoom({
+        code: parsed.data.roomCode,
+        gameId: parsed.data.gameId,
+        opponentName: parsed.data.opponent.nickname,
+      });
     });
 
     const unsubEnded = socket.on<unknown>("match:ended", (rawPayload) => {

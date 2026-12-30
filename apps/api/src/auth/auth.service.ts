@@ -1,7 +1,9 @@
 import { HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import type {
+  AccountDeletionDTO,
   AuthSessionResponseDTO,
   AvatarConfigDTO,
+  UpdatePasswordRequestDTO,
   CurrentPlayerDTO,
   LoginRequestDTO,
   RegisterRequestDTO,
@@ -11,6 +13,7 @@ import type {
 import { ApiException } from "../common/api-exception";
 import { VoiceRealtimeBridgeService } from "../common/voice-realtime-bridge.service";
 import {
+  ACCOUNT_DELETION_GRACE_MS,
   AUTH_RATE_LIMITS,
   AUTH_REPOSITORY,
   DEFAULT_AVATAR_CONFIG,
@@ -29,6 +32,7 @@ import type {
   EmailSender,
   RateLimiter,
   SessionRevocationPublisher,
+  UserDataExport,
 } from "./auth.types";
 import {
   generateOpaqueToken,
@@ -103,6 +107,21 @@ export function toCurrentPlayerDto(user: AuthUserRecord, now = new Date()): Curr
     restriction: activeRestriction,
     bio: user.bio ?? "",
     coverId: user.coverId ?? "cosmic-orbits",
+  };
+}
+
+export function toAccountDeletionDto(user: AuthUserRecord): AccountDeletionDTO {
+  if (user.deletionRequestedAt && user.deletionScheduledFor) {
+    return {
+      status: "scheduled_deletion",
+      requestedAtIso: user.deletionRequestedAt.toISOString(),
+      scheduledForIso: user.deletionScheduledFor.toISOString(),
+    };
+  }
+  return {
+    status: "active",
+    requestedAtIso: null,
+    scheduledForIso: null,
   };
 }
 
@@ -388,6 +407,7 @@ export class AuthService {
   getMe(auth: AuthContext): AuthSessionResponseDTO {
     return {
       user: toCurrentPlayerDto(auth.user),
+      deletion: toAccountDeletionDto(auth.user),
     };
   }
 
@@ -593,6 +613,78 @@ export class AuthService {
     return { reauthValidUntil: until.toISOString() };
   }
 
+  async changePassword(
+    auth: AuthContext,
+    dto: UpdatePasswordRequestDTO,
+    meta: RequestMeta,
+  ): Promise<{ ok: true; revokedOtherSessions: number }> {
+    await this.enforceRateLimit(
+      "change_password",
+      auth.user.id,
+      AUTH_RATE_LIMITS.changePassword.limit,
+      AUTH_RATE_LIMITS.changePassword.windowSeconds,
+    );
+
+    const passwordHash = await this.repo.findPasswordHashByUserId(auth.user.id);
+    if (!passwordHash || !(await verifyPassword(passwordHash, dto.currentPassword))) {
+      await this.repo.recordAuditEvent({
+        userId: auth.user.id,
+        eventType: "password_change_failed",
+        outcome: "failure",
+        requestId: meta.requestId,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw new ApiException({
+        status: HttpStatus.UNAUTHORIZED,
+        code: "INVALID_CREDENTIALS",
+        message: "Current password is incorrect.",
+      });
+    }
+
+    if (dto.currentPassword === dto.newPassword) {
+      throw new ApiException({
+        status: HttpStatus.BAD_REQUEST,
+        code: "VALIDATION_ERROR",
+        message: "Choose a new password different from your current password.",
+        fieldErrors: {
+          newPassword: "Choose a new password different from your current password.",
+        },
+      });
+    }
+
+    const newPasswordHash = await hashPassword(dto.newPassword);
+    const revokedIds = await this.repo.updatePasswordAndRevokeOtherSessions({
+      userId: auth.user.id,
+      keepSessionId: auth.session.id,
+      newPasswordHash,
+      now: new Date(),
+    });
+
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "password_changed",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { revokedOtherSessions: revokedIds.length },
+    });
+
+    for (const sessionId of revokedIds) {
+      await this.revocationPublisher.publish({
+        uid: auth.user.uid,
+        sessionId,
+        reason: "password_reset",
+      });
+    }
+    if (revokedIds.length > 0) {
+      this.voiceBridge?.notifyRevocationCommitted();
+    }
+
+    return { ok: true, revokedOtherSessions: revokedIds.length };
+  }
+
   async updateProfile(
     auth: AuthContext,
     dto: UpdateProfileRequestDTO,
@@ -678,5 +770,114 @@ export class AuthService {
       userAgent: meta.userAgent,
     });
     return { user: toCurrentPlayerDto(updated) };
+  }
+
+  async exportMyData(auth: AuthContext, meta: RequestMeta): Promise<UserDataExport> {
+    await this.enforceRateLimit(
+      "data_export",
+      auth.user.id,
+      AUTH_RATE_LIMITS.dataExport.limit,
+      AUTH_RATE_LIMITS.dataExport.windowSeconds,
+    );
+    const data = await this.repo.exportUserData(auth.user.id, new Date());
+    if (!data) {
+      throw new ApiException({
+        status: HttpStatus.NOT_FOUND,
+        code: "NOT_FOUND",
+        message: "Account not found.",
+      });
+    }
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "data_export_requested",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return data;
+  }
+
+  async scheduleAccountDeletion(
+    auth: AuthContext,
+    currentPassword: string,
+    meta: RequestMeta,
+    now = new Date(),
+  ): Promise<AuthSessionResponseDTO> {
+    await this.enforceRateLimit(
+      "account_deletion",
+      auth.user.id,
+      AUTH_RATE_LIMITS.accountDeletion.limit,
+      AUTH_RATE_LIMITS.accountDeletion.windowSeconds,
+    );
+
+    const passwordHash = await this.repo.findPasswordHashByUserId(auth.user.id);
+    if (!passwordHash || !(await verifyPassword(passwordHash, currentPassword))) {
+      await this.repo.recordAuditEvent({
+        userId: auth.user.id,
+        eventType: "account_deletion_failed",
+        outcome: "failure",
+        requestId: meta.requestId,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw new ApiException({
+        status: HttpStatus.UNAUTHORIZED,
+        code: "INVALID_CREDENTIALS",
+        message: "Current password is incorrect.",
+      });
+    }
+
+    const scheduledFor = new Date(now.getTime() + ACCOUNT_DELETION_GRACE_MS);
+    const updated = await this.repo.setDeletionSchedule({
+      userId: auth.user.id,
+      requestedAt: now,
+      scheduledFor,
+      now,
+    });
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "account_deletion_scheduled",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return {
+      user: toCurrentPlayerDto(updated, now),
+      deletion: toAccountDeletionDto(updated),
+    };
+  }
+
+  async cancelAccountDeletion(
+    auth: AuthContext,
+    meta: RequestMeta,
+    now = new Date(),
+  ): Promise<AuthSessionResponseDTO> {
+    await this.enforceRateLimit(
+      "account_deletion",
+      auth.user.id,
+      AUTH_RATE_LIMITS.accountDeletion.limit,
+      AUTH_RATE_LIMITS.accountDeletion.windowSeconds,
+    );
+
+    const updated = await this.repo.setDeletionSchedule({
+      userId: auth.user.id,
+      requestedAt: null,
+      scheduledFor: null,
+      now,
+    });
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "account_deletion_cancelled",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return {
+      user: toCurrentPlayerDto(updated, now),
+      deletion: toAccountDeletionDto(updated),
+    };
   }
 }

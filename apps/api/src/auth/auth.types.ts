@@ -25,6 +25,8 @@ export interface AuthUserRecord {
   restrictedUntil: Date | null;
   restrictionReason: string | null;
   mfaEnabled: boolean;
+  deletionRequestedAt?: Date | null;
+  deletionScheduledFor?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,6 +58,49 @@ export interface AuditEventInput {
   ipAddress: string | null;
   userAgent: string | null;
   metadata?: Record<string, string | number | boolean | null>;
+}
+
+export interface UserDataExport {
+  exportedAtIso: string;
+  profile: {
+    uid: string;
+    nickname: string | null;
+    bio: string;
+    coverId: string;
+    avatar: AvatarConfigDTO | null;
+    level: number;
+    xp: number;
+    emailVerified: boolean;
+    onboardingComplete: boolean;
+    createdAtIso: string;
+  };
+  privacySettings: {
+    findableByNickname: boolean;
+    friendRequestPolicy: string;
+    showOnlineStatus: boolean;
+    readReceipts: boolean;
+    notifyRequests: boolean;
+    notifyInvites: boolean;
+    notifyMessages: boolean;
+    notifyAnnouncements: boolean;
+  } | null;
+  friends: Array<{ uid: string; sinceIso: string }>;
+  blocks: Array<{ blockedUid: string; createdAtIso: string }>;
+  matchHistory: Array<{
+    matchId: string;
+    gameId: string;
+    seat: number;
+    score: number;
+    xpAwarded: number;
+    playedAtIso: string;
+  }>;
+  reportsSubmitted: Array<{
+    id: string;
+    targetUid: string;
+    reason: string;
+    status: string;
+    createdAtIso: string;
+  }>;
 }
 
 export interface AuthRepository {
@@ -118,8 +163,21 @@ export interface AuthRepository {
     newPasswordHash: string;
     now: Date;
   }): Promise<string | null>;
+  updatePasswordAndRevokeOtherSessions(input: {
+    userId: string;
+    keepSessionId: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<string[]>;
 
   recordAuditEvent(event: AuditEventInput): Promise<void>;
+  exportUserData(userId: string, now: Date): Promise<UserDataExport | null>;
+  setDeletionSchedule(input: {
+    userId: string;
+    requestedAt: Date | null;
+    scheduledFor: Date | null;
+    now: Date;
+  }): Promise<AuthUserRecord>;
 }
 
 export interface RateLimitResult {

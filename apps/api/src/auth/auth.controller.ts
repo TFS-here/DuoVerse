@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -14,6 +15,7 @@ import {
 import type { Response } from "express";
 import { z } from "zod";
 import {
+  UpdatePasswordRequestSchema,
   ForgotPasswordRequestSchema,
   LoginRequestSchema,
   OnboardingNicknameRequestSchema,
@@ -208,6 +210,29 @@ export class AuthController {
     return this.authService.saveOnboardingNickname(req.auth!, dto.nickname, extractMeta(req));
   }
 
+  @Post("me/export")
+  @HttpCode(HttpStatus.OK)
+  exportMyData(@Req() req: AuthenticatedRequest) {
+    return this.authService.exportMyData(req.auth!, extractMeta(req));
+  }
+
+  @Post("me/deletion")
+  @HttpCode(HttpStatus.OK)
+  scheduleDeletion(@Body() body: unknown, @Req() req: AuthenticatedRequest) {
+    const dto = parseBody(ReauthRequestSchema, body);
+    return this.authService.scheduleAccountDeletion(
+      req.auth!,
+      dto.currentPassword,
+      extractMeta(req),
+    );
+  }
+
+  @Delete("me/deletion")
+  @HttpCode(HttpStatus.OK)
+  cancelDeletion(@Req() req: AuthenticatedRequest) {
+    return this.authService.cancelAccountDeletion(req.auth!, extractMeta(req));
+  }
+
   @Post("verify-email/resend")
   @HttpCode(HttpStatus.ACCEPTED)
   resendVerification(@Req() req: AuthenticatedRequest) {
@@ -242,6 +267,13 @@ export class AuthController {
     const result = await this.authService.resetPassword(dto, extractMeta(req));
     this.clearSessionCookie(res);
     return result;
+  }
+
+  @Post("password/change")
+  @HttpCode(HttpStatus.OK)
+  changePassword(@Body() body: unknown, @Req() req: AuthenticatedRequest) {
+    const dto = parseBody(UpdatePasswordRequestSchema, body);
+    return this.authService.changePassword(req.auth!, dto, extractMeta(req));
   }
 
   @Post("reauth")

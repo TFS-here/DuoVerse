@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Logo } from "@/components/shared/logo";
 import { Button } from "@/components/ui/button";
 import { ROUTES } from "@/lib/constants/routes";
+import { isMockMode } from "@/lib/env";
 
 interface PublicLayoutProps {
   children: ReactNode;
@@ -54,16 +55,20 @@ export function PublicLayout({ children }: PublicLayoutProps) {
 
       <footer className="border-t border-border-subtle px-4 py-5 sm:px-6">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 text-xs text-text-muted">
-          <span>DuoVerse · Milestone 2 frontend preview (placeholder legal pages)</span>
+          <span>
+            {isMockMode
+              ? "DuoVerse · Mock frontend preview"
+              : "DuoVerse · Closed Beta (Draft Policies)"}
+          </span>
           <div className="flex flex-wrap gap-4">
             <Link href={ROUTES.terms} className="hover:text-text-primary">
-              Terms (placeholder)
+              {isMockMode ? "Terms (placeholder)" : "Terms"}
             </Link>
             <Link href={ROUTES.privacy} className="hover:text-text-primary">
-              Privacy (placeholder)
+              {isMockMode ? "Privacy (placeholder)" : "Privacy"}
             </Link>
             <Link href={ROUTES.guidelines} className="hover:text-text-primary">
-              Guidelines (placeholder)
+              {isMockMode ? "Guidelines (placeholder)" : "Guidelines"}
             </Link>
           </div>
         </div>

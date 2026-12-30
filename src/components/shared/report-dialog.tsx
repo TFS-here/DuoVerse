@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { TextAreaField } from "@/components/shared/text-field";
 import { Button } from "@/components/ui/button";
+import { isMockMode } from "@/lib/env";
 import {
   Dialog,
   DialogContent,
@@ -67,8 +68,10 @@ export function ReportDialog({
         <DialogHeader>
           <DialogTitle>Report {targetName}</DialogTitle>
           <DialogDescription>
-            <span className="dv-mono">{targetUid}</span> · Mock report preview only — real
-            moderation enforcement arrives in Milestone 7.
+            <span className="dv-mono">{targetUid}</span> ·{" "}
+            {isMockMode
+              ? "Mock report preview only — submitted locally."
+              : "Reports are strictly confidential. The reported player is never told who submitted a report."}
           </DialogDescription>
         </DialogHeader>
 

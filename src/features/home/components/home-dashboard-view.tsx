@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { DailyQuestsCard } from "@/features/home/components/daily-quests-card";
@@ -15,18 +16,24 @@ import {
 } from "@/features/realtime/hooks/use-games-queries";
 import { useFriendsQuery } from "@/features/social/hooks/use-social-queries";
 import { formatShortRelativeTime } from "@/features/social/social-mappers";
+import { DuoVerseApiError } from "@/lib/api/client";
+import { createLiveRoom, sendLiveRoomInvite } from "@/lib/api/games";
 import { ROUTES } from "@/lib/constants/routes";
 import { isMockMode } from "@/lib/env";
 import { MOCK_ME_RETURNING } from "@/mocks/fixtures/home";
 import { useDevMockStore } from "@/stores/use-dev-mock-store";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
+import { useRealtimeStore } from "@/stores/use-realtime-store";
 import { useToastStore } from "@/stores/use-toast-store";
 import { useVoiceStore } from "@/stores/use-voice-store";
 import type { FriendSummary, QuestItem, RecentGameItem } from "@/types";
 
 export function HomeDashboardView() {
+  const router = useRouter();
   const previewMode = useDevMockStore((s) => s.previewMode);
   const setPreviewMode = useDevMockStore((s) => s.setPreviewMode);
+  const activeRoom = useInviteBannerStore((s) => s.activeRoom);
+  const setActiveRoom = useInviteBannerStore((s) => s.setActiveRoom);
   const invitedMap = useInviteBannerStore((s) => s.invitedUids);
   const toggleFriendInvite = useInviteBannerStore((s) => s.toggleFriendInvite);
   const inParty = useVoiceStore((s) => s.inParty);
@@ -96,13 +103,25 @@ export function HomeDashboardView() {
     }));
 
     const handleLiveInvite = (friend: FriendSummary) => {
-      const nowInvited = toggleFriendInvite(friend.uid);
-      pushToast(
-        nowInvited
-          ? `Invite sent to ${friend.nickname}`
-          : `Invite to ${friend.nickname} cancelled`,
-        "success",
-      );
+      void (async () => {
+        try {
+          const existingRoom = useRealtimeStore.getState().liveRoom;
+          const room =
+            existingRoom && existingRoom.status === "waiting"
+              ? existingRoom
+              : await createLiveRoom(activeRoom?.gameId ?? "tic-tac-toe");
+          await sendLiveRoomInvite(room.code, friend.uid);
+          useRealtimeStore.getState().applyRoomState(room);
+          setActiveRoom({ code: room.code, gameId: room.gameId });
+          pushToast(`Invited ${friend.nickname} to room ${room.code}`, "success");
+          router.push(ROUTES.room(room.code));
+        } catch (err) {
+          pushToast(
+            err instanceof DuoVerseApiError ? err.message : "Could not send invite.",
+            "error",
+          );
+        }
+      })();
     };
 
     return (

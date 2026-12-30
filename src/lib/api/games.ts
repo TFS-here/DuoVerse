@@ -2,6 +2,7 @@ import {
   DailyQuestsResponseSchema,
   LeaderboardResponseSchema,
   MatchHistoryPageSchema,
+  MatchmakingQueueStatusSchema,
   RoomInviteSchema,
   RoomStateSchema,
   type GameId,
@@ -80,5 +81,12 @@ export function joinMatchmakingQueue(gameId: GameId) {
 export function cancelMatchmakingQueue() {
   return apiRequest<void>("/api/v1/matchmaking/queue", {
     method: "DELETE",
+  });
+}
+
+export function fetchMatchmakingStatus() {
+  return apiRequest("/api/v1/matchmaking/queue", {
+    method: "GET",
+    responseSchema: MatchmakingQueueStatusSchema,
   });
 }

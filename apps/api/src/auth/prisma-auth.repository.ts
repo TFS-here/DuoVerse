@@ -11,6 +11,7 @@ import type {
   AuthUserRecord,
   RestrictedScope,
   SessionRecord,
+  UserDataExport,
 } from "./auth.types";
 import { buildInitialPrivacySettings } from "../social/privacy-policy";
 
@@ -40,6 +41,8 @@ function mapUser(row: {
   restrictedUntil: Date | null;
   restrictionReason: string | null;
   mfaEnabled: boolean;
+  deletionRequestedAt: Date | null;
+  deletionScheduledFor: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }): AuthUserRecord {
@@ -303,6 +306,53 @@ export class PrismaAuthRepository implements AuthRepository {
     });
   }
 
+  async updatePasswordAndRevokeOtherSessions(input: {
+    userId: string;
+    keepSessionId: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<string[]> {
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id: input.userId },
+        select: { uid: true },
+      });
+      if (user) {
+        await lockUidList(tx, [user.uid]);
+      }
+      await tx.credential.update({
+        where: { userId: input.userId },
+        data: {
+          passwordHash: input.newPasswordHash,
+          passwordUpdatedAt: input.now,
+        },
+      });
+      const others = await tx.session.findMany({
+        where: {
+          userId: input.userId,
+          id: { not: input.keepSessionId },
+          revokedAt: null,
+        },
+        select: { id: true },
+      });
+      const otherIds = others.map((s) => s.id);
+      if (otherIds.length > 0) {
+        await tx.session.updateMany({
+          where: { id: { in: otherIds }, revokedAt: null },
+          data: { revokedAt: input.now },
+        });
+        if (user) {
+          await txCreateAllActiveParent(tx, {
+            eventType: "session_revoked",
+            targetUid: user.uid,
+            now: input.now,
+          });
+        }
+      }
+      return otherIds;
+    });
+  }
+
   async updateProfile(input: {
     userId: string;
     nickname: string;
@@ -357,5 +407,132 @@ export class PrismaAuthRepository implements AuthRepository {
         metadata: event.metadata as Prisma.InputJsonValue | undefined,
       },
     });
+  }
+
+  async exportUserData(userId: string, now: Date): Promise<UserDataExport | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        uid: true,
+        nickname: true,
+        bio: true,
+        coverId: true,
+        avatarJson: true,
+        level: true,
+        xp: true,
+        emailVerifiedAt: true,
+        onboardingCompletedAt: true,
+        createdAt: true,
+      },
+    });
+    if (!user) return null;
+
+    const [settings, friendships, blocks, matchRows, reportRows] = await Promise.all([
+      this.prisma.userPrivacySettings.findUnique({
+        where: { userUid: user.uid },
+        select: {
+          findableByNickname: true,
+          friendRequestPolicy: true,
+          showOnlineStatus: true,
+          readReceipts: true,
+          notifyRequests: true,
+          notifyInvites: true,
+          notifyMessages: true,
+          notifyAnnouncements: true,
+        },
+      }),
+      this.prisma.friendship.findMany({
+        where: { OR: [{ userLowUid: user.uid }, { userHighUid: user.uid }] },
+        select: { userLowUid: true, userHighUid: true, createdAt: true },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      }),
+      this.prisma.blockRelationship.findMany({
+        where: { blockerUid: user.uid },
+        select: { blockedUid: true, createdAt: true },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      }),
+      this.prisma.matchPlayer.findMany({
+        where: { userUid: user.uid },
+        select: {
+          matchId: true,
+          seat: true,
+          score: true,
+          xpAwarded: true,
+          match: { select: { gameId: true, endedAt: true, createdAt: true } },
+        },
+        orderBy: { match: { createdAt: "desc" } },
+        take: 100,
+      }),
+      this.prisma.report.findMany({
+        where: { reporterUid: user.uid },
+        select: {
+          id: true,
+          targetUid: true,
+          reason: true,
+          status: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 50,
+      }),
+    ]);
+
+    return {
+      exportedAtIso: now.toISOString(),
+      profile: {
+        uid: user.uid,
+        nickname: user.nickname,
+        bio: user.bio,
+        coverId: user.coverId,
+        avatar: user.avatarJson as AvatarConfigDTO | null,
+        level: user.level,
+        xp: user.xp,
+        emailVerified: user.emailVerifiedAt !== null,
+        onboardingComplete: user.onboardingCompletedAt !== null,
+        createdAtIso: user.createdAt.toISOString(),
+      },
+      privacySettings: settings,
+      friends: friendships.map((f) => ({
+        uid: f.userLowUid === user.uid ? f.userHighUid : f.userLowUid,
+        sinceIso: f.createdAt.toISOString(),
+      })),
+      blocks: blocks.map((b) => ({
+        blockedUid: b.blockedUid,
+        createdAtIso: b.createdAt.toISOString(),
+      })),
+      matchHistory: matchRows.map((m) => ({
+        matchId: m.matchId,
+        gameId: m.match.gameId,
+        seat: m.seat,
+        score: m.score,
+        xpAwarded: m.xpAwarded,
+        playedAtIso: (m.match.endedAt ?? m.match.createdAt).toISOString(),
+      })),
+      reportsSubmitted: reportRows.map((r) => ({
+        id: r.id,
+        targetUid: r.targetUid,
+        reason: r.reason,
+        status: r.status,
+        createdAtIso: r.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async setDeletionSchedule(input: {
+    userId: string;
+    requestedAt: Date | null;
+    scheduledFor: Date | null;
+    now: Date;
+  }): Promise<AuthUserRecord> {
+    const row = await this.prisma.user.update({
+      where: { id: input.userId },
+      data: {
+        deletionRequestedAt: input.requestedAt,
+        deletionScheduledFor: input.scheduledFor,
+      },
+    });
+    return mapUser(row);
   }
 }

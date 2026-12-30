@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { logoutWithApi } from "@/lib/api/auth";
+import { logoutAllWithApi, logoutWithApi } from "@/lib/api/auth";
 import { ROUTES } from "@/lib/constants/routes";
 import { isMockMode } from "@/lib/env";
 import { getRealtimeSocket } from "@/lib/socket/client";
@@ -52,5 +52,31 @@ export function useLogout() {
     }
   }, [closePopover, isLoggingOut, leaveParty, pushToast, queryClient, router]);
 
-  return { logout, isLoggingOut };
+  const logoutAll = useCallback(async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    closePopover();
+    try {
+      await leaveParty().catch(() => {});
+      if (!isMockMode) {
+        getRealtimeSocket().disconnect();
+        await logoutAllWithApi().catch(() => {});
+      }
+      useRealtimeStore.getState().clearLiveRoom();
+      useRealtimeStore.getState().setIncomingInvite(null);
+      useRealtimeStore.getState().setRevokedReason(null);
+      useInviteBannerStore.getState().setActiveRoom(null);
+      useMessagingUiStore.getState().resetTransientMessagingState();
+      queryClient.clear();
+      pushToast(
+        isMockMode ? "Logged out all devices (mock preview)" : "Logged out from all devices",
+        "info",
+      );
+      router.push(ROUTES.login);
+    } finally {
+      setIsLoggingOut(false);
+    }
+  }, [closePopover, isLoggingOut, leaveParty, pushToast, queryClient, router]);
+
+  return { logout, logoutAll, isLoggingOut };
 }

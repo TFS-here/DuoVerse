@@ -8,6 +8,7 @@ export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1_000; // 7 days
 export const EMAIL_VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1_000; // 24 hours
 export const PASSWORD_RESET_TOKEN_TTL_MS = 30 * 60 * 1_000; // 30 minutes
 export const REAUTH_WINDOW_MS = 10 * 60 * 1_000; // 10 minutes
+export const ACCOUNT_DELETION_GRACE_MS = 14 * 24 * 60 * 60 * 1_000; // 14 days
 
 export const AUTH_REPOSITORY = Symbol("AUTH_REPOSITORY");
 export const RATE_LIMITER = Symbol("RATE_LIMITER");
@@ -32,5 +33,8 @@ export const AUTH_RATE_LIMITS = {
   verifyConfirm: { limit: 10, windowSeconds: 900 },
   verifyResend: { limit: 3, windowSeconds: 3600 },
   reauth: { limit: 5, windowSeconds: 900 },
+  changePassword: { limit: 5, windowSeconds: 900 },
+  dataExport: { limit: 3, windowSeconds: 3600 },
+  accountDeletion: { limit: 5, windowSeconds: 3600 },
   profileUpdate: { limit: 20, windowSeconds: 60 },
 } as const;
