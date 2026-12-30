@@ -28,12 +28,14 @@ import {
   useUnfriendMutation,
 } from "@/features/social/hooks/use-social-queries";
 import { DuoVerseApiError } from "@/lib/api/client";
+import { createLiveRoom, sendLiveRoomInvite } from "@/lib/api/games";
 import { GAME_REGISTRY } from "@/games/registry";
 import { ROUTES } from "@/lib/constants/routes";
 import { isMockMode } from "@/lib/env";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useMockAccountStore } from "@/stores/use-mock-account-store";
+import { useRealtimeStore } from "@/stores/use-realtime-store";
 import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
 import { useToastStore } from "@/stores/use-toast-store";
@@ -165,15 +167,35 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
   const selfHasDuo = isMockMode ? hasActiveDuo() : Boolean(liveDuoQuery.data?.active);
   const canAskDuo = relationship === "friend" && !selfHasDuo && !profile.hasOtherDuo;
 
-  const handleSendInvite = (friend: PlayerCard, gameId: GameId) => {
-    const code = generatePreviewRoomCode();
-    setActiveRoom({ code, gameId });
-    initRoom(code, gameId);
-    setInviteOpen(false);
-    pushToast(
-      `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code}${isMockMode ? " (mock preview)" : ""}`,
-      "success",
-    );
+  const handleSendInvite = async (friend: PlayerCard, gameId: GameId) => {
+    if (isMockMode) {
+      const code = generatePreviewRoomCode();
+      setActiveRoom({ code, gameId });
+      initRoom(code, gameId);
+      setInviteOpen(false);
+      pushToast(
+        `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code} (mock preview)`,
+        "success",
+      );
+      return;
+    }
+    try {
+      const room = await createLiveRoom(gameId);
+      await sendLiveRoomInvite(room.code, friend.uid);
+      useRealtimeStore.getState().applyRoomState(room);
+      setActiveRoom({ code: room.code, gameId: room.gameId });
+      setInviteOpen(false);
+      pushToast(
+        `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${room.code}`,
+        "success",
+      );
+      router.push(ROUTES.room(room.code));
+    } catch (err) {
+      pushToast(
+        err instanceof DuoVerseApiError ? err.message : "Could not send invite.",
+        "error",
+      );
+    }
   };
 
   return (

@@ -26,11 +26,13 @@ import {
   useUnfriendMutation,
 } from "@/features/social/hooks/use-social-queries";
 import { DuoVerseApiError } from "@/lib/api/client";
+import { createLiveRoom, sendLiveRoomInvite } from "@/lib/api/games";
 import { GAME_REGISTRY } from "@/games/registry";
 import { ROUTES } from "@/lib/constants/routes";
 import { isMockMode } from "@/lib/env";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
+import { useRealtimeStore } from "@/stores/use-realtime-store";
 import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
 import { useToastStore } from "@/stores/use-toast-store";
@@ -132,18 +134,38 @@ export function FriendsListView() {
   const onlineFriends = nonDuoFriends.filter((p) => p.presence !== "offline");
   const offlineFriends = nonDuoFriends.filter((p) => p.presence === "offline");
 
-  const handleSendInvite = (friend: PlayerCard, gameId: GameId) => {
-    const code = generatePreviewRoomCode();
-    setActiveRoom({ code, gameId });
-    initRoom(code, gameId);
-    if (!invitedUids[friend.uid]) {
-      toggleFriendInvite(friend.uid);
+  const handleSendInvite = async (friend: PlayerCard, gameId: GameId) => {
+    if (isMockMode) {
+      const code = generatePreviewRoomCode();
+      setActiveRoom({ code, gameId });
+      initRoom(code, gameId);
+      if (!invitedUids[friend.uid]) {
+        toggleFriendInvite(friend.uid);
+      }
+      setInviteTarget(null);
+      pushToast(
+        `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code} (mock preview)`,
+        "success",
+      );
+      return;
     }
-    setInviteTarget(null);
-    pushToast(
-      `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code}${isMockMode ? " (mock preview)" : ""}`,
-      "success",
-    );
+    try {
+      const room = await createLiveRoom(gameId);
+      await sendLiveRoomInvite(room.code, friend.uid);
+      useRealtimeStore.getState().applyRoomState(room);
+      setActiveRoom({ code: room.code, gameId: room.gameId });
+      setInviteTarget(null);
+      pushToast(
+        `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${room.code}`,
+        "success",
+      );
+      router.push(ROUTES.room(room.code));
+    } catch (err) {
+      pushToast(
+        err instanceof DuoVerseApiError ? err.message : "Could not send invite.",
+        "error",
+      );
+    }
   };
 
   const renderFriendRow = (person: FriendRowModel, isDuo = false) => {

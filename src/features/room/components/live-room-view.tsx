@@ -1,0 +1,675 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Copy, LogOut, Mic, MicOff, RotateCcw } from "lucide-react";
+import {
+  ROOM_PRESET_PHRASE_MAP,
+  type MatchOutcomeDTO,
+  type RoomPresetPhraseId,
+  type RoomStateDTO,
+} from "@duoverse/contracts";
+import { FocusLayout } from "@/components/layouts/focus-layout";
+import { Avatar } from "@/components/shared/avatar";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { StatusView } from "@/components/shared/status-view";
+import { Button } from "@/components/ui/button";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import { FourInARowBoard } from "@/games/four-in-a-row/components/four-in-a-row-board";
+import type { FourBoard, FourOutcome } from "@/games/four-in-a-row/engine";
+import { MemoryMatchBoard } from "@/games/memory-match/components/memory-match-board";
+import type { PublicMemoryCard } from "@/games/memory-match/engine";
+import { GAME_REGISTRY, ROOM_SUPPORTED_GAME_IDS } from "@/games/registry";
+import { TicTacToeBoard } from "@/games/tic-tac-toe/components/tic-tac-toe-board";
+import type {
+  PlayerSeat,
+  TicTacToeBoard as TttBoard,
+  TicTacToeOutcome,
+} from "@/games/tic-tac-toe/engine";
+import { DuoVerseApiError } from "@/lib/api/client";
+import { fetchLiveRoom, joinLiveRoom, leaveLiveRoom } from "@/lib/api/games";
+import { ROUTES } from "@/lib/constants/routes";
+import { getRealtimeSocket } from "@/lib/socket/client";
+import { copyToClipboard } from "@/lib/utils/clipboard";
+import { validateRoomCode } from "@/lib/utils/room-code";
+import { useVoiceSession } from "@/providers/voice-provider";
+import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
+import { useRealtimeStore } from "@/stores/use-realtime-store";
+import { useToastStore } from "@/stores/use-toast-store";
+import { useVoiceStore } from "@/stores/use-voice-store";
+import type { GameId } from "@/types";
+import { cn } from "@/lib/utils/cn";
+
+const PRESET_ENTRIES = Object.entries(ROOM_PRESET_PHRASE_MAP) as Array<
+  [RoomPresetPhraseId, string]
+>;
+
+function mapBoardOutcome(
+  outcome: MatchOutcomeDTO,
+  slots: RoomStateDTO["slots"],
+): TicTacToeOutcome {
+  if (!outcome) return null;
+  if (outcome.type === "draw") return { type: "draw" };
+  if (outcome.type === "void") return { type: "draw" };
+  const winnerSeat: PlayerSeat = slots[0]?.player.uid === outcome.winnerUid ? 1 : 2;
+  if (outcome.type === "win") {
+    const [a, b, c] = outcome.line ?? [];
+    return {
+      type: "win",
+      winner: winnerSeat,
+      line:
+        a !== undefined && b !== undefined && c !== undefined
+          ? ([a, b, c] as const)
+          : ([-1, -1, -1] as const),
+    };
+  }
+  return { type: "forfeit", winner: winnerSeat };
+}
+
+function mapFourOutcome(
+  outcome: MatchOutcomeDTO,
+  slots: RoomStateDTO["slots"],
+): FourOutcome {
+  if (!outcome) return null;
+  if (outcome.type === "draw" || outcome.type === "void") return { type: "draw" };
+  const winnerSeat: PlayerSeat = slots[0]?.player.uid === outcome.winnerUid ? 1 : 2;
+  if (outcome.type === "win") {
+    const [a, b, c, d] = outcome.line ?? [];
+    return {
+      type: "win",
+      winner: winnerSeat,
+      line:
+        a !== undefined && b !== undefined && c !== undefined && d !== undefined
+          ? ([a, b, c, d] as const)
+          : ([-1, -1, -1, -1] as const),
+    };
+  }
+  return { type: "forfeit", winner: winnerSeat };
+}
+
+export function LiveRoomView({ rawCode }: { rawCode: string }) {
+  const router = useRouter();
+  const normalizedCode = rawCode.trim().toUpperCase();
+  const codeError = validateRoomCode(normalizedCode);
+
+  const authQuery = useAuthSession();
+  const selfUid = authQuery.data?.user?.uid ?? "";
+
+  const liveRoom = useRealtimeStore((s) =>
+    s.liveRoom?.code === normalizedCode ? s.liveRoom : null,
+  );
+  const connectionStatus = useRealtimeStore((s) => s.connectionStatus);
+  const roomChat = useRealtimeStore((s) => s.roomChat);
+  const applyRoomState = useRealtimeStore((s) => s.applyRoomState);
+  const clearLiveRoom = useRealtimeStore((s) => s.clearLiveRoom);
+
+  const setActiveRoom = useInviteBannerStore((s) => s.setActiveRoom);
+  const pushToast = useToastStore((s) => s.push);
+
+  const { joinParty, leaveParty } = useVoiceSession();
+  const voiceInParty = useVoiceStore((s) => s.inParty);
+  const voicePartyId = useVoiceStore((s) => s.partyId);
+  const voiceConnectionState = useVoiceStore((s) => s.connectionState);
+
+  const [loadErrorState, setLoadErrorState] = useState<{ code: string; message: string } | null>(null);
+  const [loadedCode, setLoadedCode] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const joinedSocketRoomRef = useRef<string | null>(null);
+
+  const loadError = loadErrorState?.code === normalizedCode ? loadErrorState.message : null;
+  const loadingRoom = loadedCode !== normalizedCode && !liveRoom && !loadError;
+
+  // Initial HTTP fetch/join so direct links & page refreshes recover authoritative room state.
+  useEffect(() => {
+    if (codeError || !selfUid) return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        let dto: RoomStateDTO;
+        try {
+          dto = await fetchLiveRoom(normalizedCode);
+        } catch (err) {
+          if (err instanceof DuoVerseApiError && err.details.status === 404) {
+            throw err;
+          }
+          dto = await joinLiveRoom(normalizedCode);
+        }
+
+        const seated =
+          dto.slots[0]?.player.uid === selfUid || dto.slots[1]?.player.uid === selfUid;
+        if (!seated && dto.status === "waiting") {
+          dto = await joinLiveRoom(normalizedCode);
+        }
+        if (cancelled) return;
+        applyRoomState(dto);
+        setActiveRoom({ code: dto.code, gameId: dto.gameId });
+        setLoadErrorState(null);
+      } catch (err) {
+        if (cancelled) return;
+        setLoadErrorState({
+          code: normalizedCode,
+          message:
+            err instanceof DuoVerseApiError
+              ? err.message
+              : "Couldn't load this room. Check the code and try again.",
+        });
+      } finally {
+        if (!cancelled) setLoadedCode(normalizedCode);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyRoomState, codeError, normalizedCode, selfUid, setActiveRoom]);
+
+  // Subscribe to Socket.IO room updates once connected.
+  useEffect(() => {
+    if (codeError || !selfUid || connectionStatus !== "connected") return;
+    if (joinedSocketRoomRef.current === normalizedCode) return;
+    joinedSocketRoomRef.current = normalizedCode;
+
+    const socket = getRealtimeSocket();
+    void socket
+      .emitWithAck<{ code: string; lastSeenVersion?: number }, { room: RoomStateDTO }>(
+        "room:join",
+        {
+          code: normalizedCode,
+          lastSeenVersion: useRealtimeStore.getState().lastSeenVersion,
+        },
+      )
+      .then((ack) => {
+        if (ack.ok) {
+          applyRoomState(ack.data.room);
+          setActiveRoom({ code: ack.data.room.code, gameId: ack.data.room.gameId });
+        } else {
+          joinedSocketRoomRef.current = null;
+        }
+      })
+      .catch(() => {
+        joinedSocketRoomRef.current = null;
+      });
+  }, [applyRoomState, codeError, connectionStatus, normalizedCode, selfUid, setActiveRoom]);
+
+  useEffect(() => {
+    if (connectionStatus !== "connected") {
+      joinedSocketRoomRef.current = null;
+    }
+  }, [connectionStatus]);
+
+  // Countdown tick derived from authoritative deadlineIso.
+  useEffect(() => {
+    if (!liveRoom?.deadlineIso || liveRoom.status !== "countdown") return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [liveRoom?.deadlineIso, liveRoom?.status]);
+
+  const countdownLeft =
+    liveRoom?.status === "countdown" && liveRoom.deadlineIso
+      ? Math.max(0, Math.ceil((Date.parse(liveRoom.deadlineIso) - nowMs) / 1_000))
+      : null;
+
+  const selfSeat: PlayerSeat = useMemo(() => {
+    if (!liveRoom) return 1;
+    return liveRoom.slots[1]?.player.uid === selfUid ? 2 : 1;
+  }, [liveRoom, selfUid]);
+
+  if (codeError) {
+    return (
+      <StatusView
+        headingLevel="h2"
+        code="400"
+        title="Invalid room code"
+        description={codeError}
+        actionHref={ROUTES.play}
+        actionLabel="Back to Play"
+      />
+    );
+  }
+
+  if (!authQuery.isLoading && !selfUid) {
+    return (
+      <StatusView
+        headingLevel="h2"
+        title="Sign in to join this room"
+        description="Log in with your DuoVerse account to play live online matches."
+        actionHref={ROUTES.login}
+        actionLabel="Log in"
+      />
+    );
+  }
+
+  if (loadingRoom && !liveRoom) {
+    return (
+      <div className="mx-auto max-w-[920px] space-y-4">
+        <div className="dv-skeleton h-40 rounded-[var(--radius-xl)]" aria-busy="true" />
+        <div className="dv-skeleton h-72 rounded-[var(--radius-xl)]" aria-busy="true" />
+      </div>
+    );
+  }
+
+  if (loadError || !liveRoom) {
+    return (
+      <StatusView
+        headingLevel="h2"
+        code="404"
+        title="Room unavailable"
+        description={loadError ?? "This room is closed or does not exist."}
+        actionHref={ROUTES.play}
+        actionLabel="Back to Play"
+      />
+    );
+  }
+
+  const game = GAME_REGISTRY[liveRoom.gameId];
+  const isHost = liveRoom.hostUid === selfUid;
+  const selfSlot = selfSeat === 1 ? liveRoom.slots[0] : liveRoom.slots[1];
+  const peerSlot = selfSeat === 1 ? liveRoom.slots[1] : liveRoom.slots[0];
+  const roomPartyId = `room:${liveRoom.code}`;
+  const isInRoomVoice = voiceInParty && voicePartyId === roomPartyId;
+  const isJoiningVoice = isInRoomVoice && voiceConnectionState === "connecting";
+
+  const isPlaying = liveRoom.status === "playing" || liveRoom.status === "reconnecting";
+  const match = liveRoom.match;
+  const isMyTurn = Boolean(match && match.turnUid === selfUid && !match.outcome);
+
+  const emitReady = async (ready: boolean) => {
+    setBusyAction(true);
+    try {
+      const ack = await getRealtimeSocket().emitWithAck("room:ready", {
+        code: liveRoom.code,
+        ready,
+        expectedVersion: liveRoom.version,
+      });
+      if (!ack.ok) pushToast(ack.error.message, "error");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const emitSelectGame = async (nextGameId: GameId) => {
+    if (!isHost || liveRoom.status !== "waiting") return;
+    setBusyAction(true);
+    try {
+      const ack = await getRealtimeSocket().emitWithAck("room:select_game", {
+        code: liveRoom.code,
+        gameId: nextGameId,
+        expectedVersion: liveRoom.version,
+      });
+      if (!ack.ok) pushToast(ack.error.message, "error");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const emitAction = async (
+    action:
+      | { type: "ttt_place"; cell: number }
+      | { type: "four_drop"; col: number }
+      | { type: "memory_flip"; index: number },
+  ) => {
+    if (!match || !isMyTurn || match.pendingMismatch) return;
+    const ack = await getRealtimeSocket().emitWithAck("match:action", {
+      code: liveRoom.code,
+      matchId: match.id,
+      gameId: match.gameId,
+      expectedVersion: liveRoom.version,
+      idempotencyKey: crypto.randomUUID(),
+      action,
+    });
+    if (!ack.ok) pushToast(ack.error.message, "error");
+  };
+
+  const emitRematch = async () => {
+    if (!match) return;
+    setBusyAction(true);
+    try {
+      const ack = await getRealtimeSocket().emitWithAck("match:rematch_vote", {
+        code: liveRoom.code,
+        matchId: match.id,
+        wantsRematch: !(selfSlot?.wantsRematch ?? false),
+      });
+      if (!ack.ok) pushToast(ack.error.message, "error");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const emitPresetChat = async (phraseId: RoomPresetPhraseId) => {
+    const ack = await getRealtimeSocket().emitWithAck("room:chat_send", {
+      code: liveRoom.code,
+      phraseId,
+    });
+    if (!ack.ok) pushToast(ack.error.message, "error");
+  };
+
+  const handleLeave = async () => {
+    setConfirmLeaveOpen(false);
+    try {
+      if (isInRoomVoice) await leaveParty();
+      await getRealtimeSocket().emitWithAck("room:leave", { code: liveRoom.code });
+    } catch {
+      await leaveLiveRoom(liveRoom.code).catch(() => {});
+    }
+    clearLiveRoom();
+    setActiveRoom(null);
+    router.push(ROUTES.play);
+  };
+
+  const content = (
+    <div className="mx-auto max-w-[960px] space-y-5">
+      {/* Room Header */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-xl)] bg-bg-surface p-4 sm:p-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-bold text-text-primary">{game.name}</h2>
+            <span className="dv-mono rounded-full bg-bg-raised px-2.5 py-0.5 text-xs font-semibold text-text-primary">
+              {liveRoom.code}
+            </span>
+            <span className="rounded-full border border-border-subtle px-2 py-0.5 text-xs font-medium capitalize text-text-secondary">
+              {liveRoom.status}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-text-muted">
+            {connectionStatus === "connected"
+              ? "Live server-authoritative room"
+              : `Realtime status: ${connectionStatus}`}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={async () => {
+              const ok = await copyToClipboard(liveRoom.code);
+              pushToast(
+                ok ? `Copied room code ${liveRoom.code}` : "Couldn't copy room code.",
+                ok ? "success" : "error",
+              );
+            }}
+          >
+            <Copy className="h-4 w-4" aria-hidden="true" />
+            Copy code
+          </Button>
+          <Button
+            size="sm"
+            variant={isInRoomVoice ? "secondary" : "primary"}
+            loading={isJoiningVoice}
+            onClick={() => {
+              if (isInRoomVoice) {
+                void leaveParty();
+              } else {
+                void joinParty({
+                  partyId: roomPartyId,
+                  roomType: "room",
+                  peerFallback: peerSlot?.player ?? null,
+                });
+              }
+            }}
+          >
+            {isInRoomVoice ? (
+              <>
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+                Leave voice
+              </>
+            ) : (
+              <>
+                <Mic className="h-4 w-4" aria-hidden="true" />
+                Join voice
+              </>
+            )}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-danger hover:bg-bg-raised"
+            onClick={() => setConfirmLeaveOpen(true)}
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            Leave
+          </Button>
+        </div>
+      </section>
+
+      {/* Player Slots */}
+      <section className="grid gap-3 sm:grid-cols-2">
+        {[0, 1].map((idx) => {
+          const slot = liveRoom.slots[idx];
+          const isMe = slot?.player.uid === selfUid;
+          const activeTurn = Boolean(isPlaying && match && slot && match.turnUid === slot.player.uid);
+          return (
+            <div
+              key={idx}
+              className={cn(
+                "flex items-center justify-between gap-3 rounded-[var(--radius-lg)] border bg-bg-surface p-4",
+                activeTurn ? "border-primary" : "border-border-subtle",
+              )}
+            >
+              {slot ? (
+                <>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar
+                      avatar={slot.player.avatar}
+                      label={slot.player.nickname}
+                      size={40}
+                      presence={slot.connected ? "online" : "offline"}
+                    />
+                    <div className="min-w-0">
+                      <b className="block truncate text-sm font-bold text-text-primary">
+                        {slot.player.nickname} {isMe ? "(You)" : ""}
+                      </b>
+                      <span className="dv-mono block text-xs text-text-muted">
+                        {slot.player.uid} · Seat {idx + 1}
+                      </span>
+                    </div>
+                  </div>
+                  <span
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                      slot.ready
+                        ? "bg-success text-text-on-accent"
+                        : "bg-bg-raised text-text-secondary",
+                    )}
+                  >
+                    {liveRoom.status === "result"
+                      ? slot.wantsRematch
+                        ? "Rematch?"
+                        : "Done"
+                      : slot.ready
+                        ? "Ready"
+                        : "Waiting"}
+                  </span>
+                </>
+              ) : (
+                <div className="text-sm text-text-muted">
+                  Waiting for opponent — share code{" "}
+                  <b className="dv-mono text-text-primary">{liveRoom.code}</b>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
+
+      {/* Waiting Room Controls */}
+      {liveRoom.status === "waiting" && (
+        <section className="space-y-4 rounded-[var(--radius-xl)] bg-bg-surface p-5">
+          {isHost && (
+            <div className="flex flex-wrap gap-2">
+              {ROOM_SUPPORTED_GAME_IDS.map((id) => (
+                <Button
+                  key={id}
+                  size="sm"
+                  variant={liveRoom.gameId === id ? "primary" : "secondary"}
+                  disabled={busyAction}
+                  onClick={() => void emitSelectGame(id)}
+                >
+                  {GAME_REGISTRY[id].name}
+                </Button>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-text-secondary">
+              {peerSlot
+                ? "Both players are here. Click Ready to start!"
+                : "Waiting for a second player to join."}
+            </p>
+            <Button
+              size="lg"
+              variant={selfSlot?.ready ? "secondary" : "primary"}
+              loading={busyAction}
+              disabled={!peerSlot}
+              onClick={() => void emitReady(!(selfSlot?.ready ?? false))}
+            >
+              {selfSlot?.ready ? "Cancel ready" : "Ready"}
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {/* Countdown */}
+      {liveRoom.status === "countdown" && (
+        <section className="rounded-[var(--radius-xl)] bg-bg-surface p-8 text-center">
+          <p className="text-sm font-medium text-text-muted">Match starting in</p>
+          <p className="dv-mono mt-2 text-5xl font-bold text-primary">
+            {countdownLeft ?? 3}
+          </p>
+        </section>
+      )}
+
+      {/* Active Game Board */}
+      {match && (isPlaying || liveRoom.status === "result") && (
+        <section className="space-y-4 rounded-[var(--radius-xl)] bg-bg-surface p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="status" aria-live="polite" className="text-sm font-bold text-text-primary">
+              {liveRoom.status === "result" && match.outcome
+                ? match.outcome.type === "draw"
+                  ? "Draw!"
+                  : match.outcome.type === "void"
+                    ? "Match voided."
+                    : match.outcome.winnerUid === selfUid
+                      ? "You won!"
+                      : `${peerSlot?.player.nickname ?? "Opponent"} won!`
+                : match.pendingMismatch
+                  ? "Revealing mismatch…"
+                  : isMyTurn
+                    ? "Your turn"
+                    : `${peerSlot?.player.nickname ?? "Opponent"}'s turn`}
+            </p>
+            {match.gameId === "memory-match" && match.scores && (
+              <span className="dv-mono text-xs font-semibold text-text-secondary">
+                Score: {match.scores[0]} – {match.scores[1]}
+              </span>
+            )}
+          </div>
+
+          <div className="mx-auto max-w-[440px]">
+            {match.gameId === "tic-tac-toe" && (
+              <TicTacToeBoard
+                board={match.board as TttBoard}
+                outcome={mapBoardOutcome(match.outcome, liveRoom.slots)}
+                activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
+                disabled={!isMyTurn || !isPlaying}
+                onSelectCell={(cell) => void emitAction({ type: "ttt_place", cell })}
+              />
+            )}
+            {match.gameId === "four-in-a-row" && (
+              <FourInARowBoard
+                board={match.board as FourBoard}
+                outcome={mapFourOutcome(match.outcome, liveRoom.slots)}
+                activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
+                lastMoveIndex={null}
+                disabled={!isMyTurn || !isPlaying}
+                onSelectColumn={(col) => void emitAction({ type: "four_drop", col })}
+              />
+            )}
+            {match.gameId === "memory-match" && (
+              <MemoryMatchBoard
+                cards={match.board as PublicMemoryCard[]}
+                p1Name={liveRoom.slots[0]?.player.nickname ?? "Player 1"}
+                p2Name={liveRoom.slots[1]?.player.nickname ?? "Player 2"}
+                disabled={!isMyTurn || !isPlaying || Boolean(match.pendingMismatch)}
+                onFlipCard={(index) => void emitAction({ type: "memory_flip", index })}
+              />
+            )}
+          </div>
+
+          {liveRoom.status === "result" && (
+            <div className="flex flex-wrap justify-center gap-3 pt-2">
+              <Button loading={busyAction} onClick={() => void emitRematch()}>
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                {selfSlot?.wantsRematch ? "Cancel rematch" : "Play again"}
+              </Button>
+              <Button variant="secondary" asChild>
+                <Link href={ROUTES.play}>Back to Play</Link>
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Preset Room Chat */}
+      <section className="space-y-3 rounded-[var(--radius-xl)] bg-bg-surface p-4 sm:p-5">
+        <div className="flex flex-wrap gap-2">
+          {PRESET_ENTRIES.map(([phraseId, label]) => (
+            <Button
+              key={phraseId}
+              size="sm"
+              variant="secondary"
+              disabled={connectionStatus !== "connected"}
+              onClick={() => void emitPresetChat(phraseId)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {roomChat.length > 0 && (
+          <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-[var(--radius-md)] bg-bg-raised p-3 text-xs">
+            {roomChat.slice(-12).map((msg) => (
+              <p key={msg.id} className="text-text-secondary">
+                <b className="text-text-primary">{msg.senderName}:</b> {msg.text}
+              </p>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <ConfirmDialog
+        open={confirmLeaveOpen}
+        title="Leave room?"
+        description={
+          isPlaying
+            ? "Leaving during an active match forfeits the game."
+            : "You can return later if the room is still open."
+        }
+        confirmLabel="Leave room"
+        cancelLabel="Stay"
+        onConfirm={() => void handleLeave()}
+        onCancel={() => setConfirmLeaveOpen(false)}
+      />
+    </div>
+  );
+
+  if (isPlaying || liveRoom.status === "countdown" || liveRoom.status === "result") {
+    return (
+      <FocusLayout
+        title={game.name}
+        subtitle={liveRoom.code}
+        onExitClick={() => setConfirmLeaveOpen(true)}
+      >
+        {content}
+      </FocusLayout>
+    );
+  }
+
+  return content;
+}

@@ -12,11 +12,15 @@ import { SectionHeader } from "@/components/shared/section-header";
 import { StatusView } from "@/components/shared/status-view";
 import { Button } from "@/components/ui/button";
 import { GAME_REGISTRY, isCatalogGameId } from "@/games/registry";
+import { DuoVerseApiError } from "@/lib/api/client";
+import { createLiveRoom } from "@/lib/api/games";
+import { isMockMode } from "@/lib/env";
 import { ROUTES } from "@/lib/constants/routes";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useMockAccountStore } from "@/stores/use-mock-account-store";
 import { useOverlayStore } from "@/stores/use-overlay-store";
+import { useRealtimeStore } from "@/stores/use-realtime-store";
 import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useToastStore } from "@/stores/use-toast-store";
 import type { GameId } from "@/types";
@@ -66,14 +70,29 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
 
   const gameStats = statsList.find((row) => row.gameId === game.id);
 
-  const startNewRoom = () => {
-    const code = generatePreviewRoomCode();
+  const startNewRoom = async () => {
     const typedGameId = game.id as GameId;
-    setActiveRoom({ code, gameId: typedGameId });
-    leaveRoom();
-    initRoom(code, typedGameId);
-    pushToast(`${game.name} room ${code} created (mock preview)`, "success");
-    router.push(ROUTES.room(code));
+    if (isMockMode) {
+      const code = generatePreviewRoomCode();
+      setActiveRoom({ code, gameId: typedGameId });
+      leaveRoom();
+      initRoom(code, typedGameId);
+      pushToast(`${game.name} room ${code} created (mock preview)`, "success");
+      router.push(ROUTES.room(code));
+      return;
+    }
+    try {
+      const room = await createLiveRoom(typedGameId);
+      useRealtimeStore.getState().applyRoomState(room);
+      setActiveRoom({ code: room.code, gameId: room.gameId });
+      pushToast(`${game.name} room ${room.code} created`, "success");
+      router.push(ROUTES.room(room.code));
+    } catch (err) {
+      pushToast(
+        err instanceof DuoVerseApiError ? err.message : "Could not create room.",
+        "error",
+      );
+    }
   };
 
   const handleCreateRoom = () => {
@@ -81,7 +100,7 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
       setConfirmReplaceOpen(true);
       return;
     }
-    startNewRoom();
+    void startNewRoom();
   };
 
   return (
