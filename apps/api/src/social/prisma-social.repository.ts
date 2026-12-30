@@ -864,6 +864,7 @@ export class PrismaSocialRepository implements SocialRepository {
     title: string;
     subtitle: string;
     actorUid?: string | null;
+    roomCode?: string | null;
     requestId?: string | null;
     dedupeKey?: string | null;
     now: Date;
@@ -878,6 +879,7 @@ export class PrismaSocialRepository implements SocialRepository {
             title: input.title,
             subtitle: input.subtitle,
             actorUid: input.actorUid ?? null,
+            roomCode: input.roomCode ?? null,
             requestId: input.requestId ?? null,
             dedupeKey: input.dedupeKey,
             createdAt: input.now,
@@ -897,6 +899,7 @@ export class PrismaSocialRepository implements SocialRepository {
         title: input.title,
         subtitle: input.subtitle,
         actorUid: input.actorUid ?? null,
+        roomCode: input.roomCode ?? null,
         requestId: input.requestId ?? null,
         createdAt: input.now,
       },

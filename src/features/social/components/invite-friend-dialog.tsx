@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { GAME_REGISTRY, ROOM_SUPPORTED_GAME_IDS } from "@/games/registry";
+import { isMockMode } from "@/lib/env";
 import type { GameId, PlayerCard } from "@/types";
 import { cn } from "@/lib/utils/cn";
 
@@ -38,7 +39,9 @@ export function InviteFriendDialog({
         <DialogHeader>
           <DialogTitle>Invite {friend.nickname} to play</DialogTitle>
           <DialogDescription>
-            Choose a game to send a simulated room invitation (mock preview).
+            {isMockMode
+              ? "Choose a game to send a simulated room invitation (mock preview)."
+              : "Choose a game to send a live room invitation."}
           </DialogDescription>
         </DialogHeader>
 

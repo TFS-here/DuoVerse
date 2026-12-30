@@ -29,3 +29,15 @@ export function mapNotificationDtoToItem(dto: NotificationItemDTO): Notification
     requestId: dto.requestId,
   };
 }
+
+/** Extracts a validated 6-char room code from a room_invite notification (supports legacy subtitle). */
+export function extractRoomCodeFromInvite(item: {
+  roomCode?: string;
+  subtitle?: string;
+}): string | null {
+  if (item.roomCode && /^[A-Z0-9]{6}$/i.test(item.roomCode.trim())) {
+    return item.roomCode.trim().toUpperCase();
+  }
+  const match = /\bRoom\s+([A-Z0-9]{6})\b/i.exec(item.subtitle ?? "");
+  return match?.[1] ? match[1].toUpperCase() : null;
+}
