@@ -11,32 +11,38 @@ import { SectionHeader } from "@/components/shared/section-header";
 import { Button } from "@/components/ui/button";
 import { FriendsSubnav } from "@/features/social/components/friends-subnav";
 import { InviteFriendDialog } from "@/features/social/components/invite-friend-dialog";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { useOpenConversationMutation } from "@/features/messaging/hooks/use-messaging-queries";
 import { mapMessagingError } from "@/features/messaging/messaging-logic";
-import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
-import { useDuoQuery } from "@/features/social/hooks/use-social-queries";
+import {
+  useAcceptDuoRequestMutation,
+  useCancelDuoRequestMutation,
+  useDeclineDuoRequestMutation,
+  useDuoQuery,
+  useEndDuoMutation,
+} from "@/features/social/hooks/use-social-queries";
 import { DuoVerseApiError } from "@/lib/api/client";
 import { isMockMode } from "@/lib/env";
-import { useVoiceSession } from "@/providers/voice-provider";
-import { useVoiceStore } from "@/stores/use-voice-store";
 import { GAME_REGISTRY } from "@/games/registry";
 import { ROUTES } from "@/lib/constants/routes";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
+import { useVoiceSession } from "@/providers/voice-provider";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useMockAccountStore } from "@/stores/use-mock-account-store";
 import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
 import { useToastStore } from "@/stores/use-toast-store";
+import { useVoiceStore } from "@/stores/use-voice-store";
 import type { GameId, PlayerCard } from "@/types";
 
-interface MockHeadToHeadRow {
+interface HeadToHeadRow {
   gameId: GameId;
   myWins: number;
   draws: number;
   partnerWins: number;
 }
 
-const MOCK_HEAD_TO_HEAD: MockHeadToHeadRow[] = [
+const MOCK_HEAD_TO_HEAD: HeadToHeadRow[] = [
   { gameId: "four-in-a-row", myWins: 6, draws: 1, partnerWins: 5 },
   { gameId: "tic-tac-toe", myWins: 8, draws: 4, partnerWins: 7 },
   { gameId: "memory-match", myWins: 4, draws: 0, partnerWins: 6 },
@@ -46,16 +52,20 @@ export function DuoView() {
   const router = useRouter();
   const openConversation = useOpenConversationMutation();
   const authQuery = useAuthSession();
-  const duoQuery = useDuoQuery();
+  const duoQuery = useDuoQuery(isMockMode ? false : Boolean(authQuery.data?.user));
+  const acceptDuoMut = useAcceptDuoRequestMutation();
+  const declineDuoMut = useDeclineDuoRequestMutation();
+  const cancelDuoMut = useCancelDuoRequestMutation();
+  const endDuoMut = useEndDuoMutation();
+
   const { joinParty, leaveParty } = useVoiceSession();
   const voiceInParty = useVoiceStore((s) => s.inParty);
   const voicePartyId = useVoiceStore((s) => s.partyId);
   const voiceConnectionState = useVoiceStore((s) => s.connectionState);
+
   const mockNickname = useMockAccountStore((s) => s.nickname);
   const mockAvatar = useMockAccountStore((s) => s.avatar);
-  const myUid = isMockMode ? useMockAccountStore.getState().uid : (authQuery.data?.user?.uid ?? "");
-  const myNickname = isMockMode ? mockNickname : (authQuery.data?.user?.nickname ?? "You");
-  const myAvatar = isMockMode ? mockAvatar : (authQuery.data?.user?.avatar ?? mockAvatar);
+  const mockUid = useMockAccountStore((s) => s.uid);
 
   const directory = useSocialStore((s) => s.directory);
   const relationships = useSocialStore((s) => s.relationships);
@@ -75,6 +85,10 @@ export function DuoView() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
 
+  const myUid = isMockMode ? mockUid : (authQuery.data?.user?.uid ?? "");
+  const myNickname = isMockMode ? mockNickname : (authQuery.data?.user?.nickname ?? "You");
+  const myAvatar = isMockMode ? mockAvatar : (authQuery.data?.user?.avatar ?? mockAvatar);
+
   const allProfiles = Object.values(directory).filter((p) => !p.blockedMe);
   const liveActiveDuo = !isMockMode ? (duoQuery.data?.active ?? null) : null;
   const activeDuoProfile = isMockMode
@@ -86,20 +100,33 @@ export function DuoView() {
           blockedMe: false,
         }
       : null;
+
   const activeDuoId = liveActiveDuo?.duoId ?? null;
   const isInThisDuoVoice =
     Boolean(activeDuoId) && voiceInParty && voicePartyId === `duo:${activeDuoId}`;
-  const isConnectingThisDuoVoice =
-    isInThisDuoVoice && voiceConnectionState === "connecting";
-  const incomingDuo = allProfiles.filter((p) => relationships[p.uid] === "duo_received");
-  const outgoingDuo = allProfiles.filter((p) => relationships[p.uid] === "duo_sent");
+  const isConnectingThisDuoVoice = isInThisDuoVoice && voiceConnectionState === "connecting";
 
-  const showActiveDuo = Boolean(activeDuoProfile) && !previewEmpty;
+  const mockIncoming = isMockMode
+    ? allProfiles.filter((p) => relationships[p.uid] === "duo_received")
+    : [];
+  const mockOutgoing = isMockMode
+    ? allProfiles.filter((p) => relationships[p.uid] === "duo_sent")
+    : [];
 
-  const headToHeadRows: MockHeadToHeadRow[] = liveActiveDuo
-    ? liveActiveDuo.headToHead
-    : MOCK_HEAD_TO_HEAD;
-  const displayStreakDays = liveActiveDuo ? liveActiveDuo.streakDays : duoStreakDays;
+  const liveIncoming = !isMockMode
+    ? (duoQuery.data?.pendingRequests ?? []).filter((r) => r.direction === "incoming")
+    : [];
+  const liveOutgoing = !isMockMode
+    ? (duoQuery.data?.pendingRequests ?? []).filter((r) => r.direction === "outgoing")
+    : [];
+
+  const cooldownUntilIso = !isMockMode ? (duoQuery.data?.cooldownUntilIso ?? null) : null;
+  const showActiveDuo = Boolean(activeDuoProfile) && !(isMockMode && previewEmpty);
+
+  const headToHeadRows: HeadToHeadRow[] = isMockMode
+    ? MOCK_HEAD_TO_HEAD
+    : (liveActiveDuo?.headToHead ?? []);
+  const displayStreakDays = isMockMode ? duoStreakDays : (liveActiveDuo?.streakDays ?? 0);
 
   const totals = headToHeadRows.reduce(
     (acc, row) => ({
@@ -120,22 +147,36 @@ export function DuoView() {
     }
     setInviteOpen(false);
     pushToast(
-      `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code} (mock preview)`,
+      `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code}${isMockMode ? " (mock preview)" : ""}`,
       "success",
     );
   };
+
+  if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
+    return (
+      <div className="mx-auto max-w-[920px] space-y-6">
+        <FriendsSubnav />
+        <section className="rounded-[var(--radius-xl)] border border-border-subtle bg-bg-surface p-8 text-center">
+          <HeartHandshake className="mx-auto h-10 w-10 text-duo" aria-hidden="true" />
+          <h2 className="mt-4 text-xl font-bold text-text-primary">Sign in to view your Duo</h2>
+          <p className="mt-2 text-sm text-text-secondary">
+            Log in to see your Duo partner, daily streak, and join live party voice.
+          </p>
+          <Button asChild className="mt-5">
+            <Link href={ROUTES.login}>Log in</Link>
+          </Button>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-[920px] space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <FriendsSubnav />
 
-        {activeDuoProfile && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setPreviewEmpty((prev) => !prev)}
-          >
+        {isMockMode && activeDuoProfile && (
+          <Button size="sm" variant="ghost" onClick={() => setPreviewEmpty((prev) => !prev)}>
             {previewEmpty ? "Dev: Show active Duo" : "Dev: Preview empty Duo"}
           </Button>
         )}
@@ -145,9 +186,10 @@ export function DuoView() {
         <MockNotice message="Mock Duo preview — streak counts, head-to-head stats, and the 24-hour cooldown after ending a Duo are simulated locally. In production, the backend enforces mutual Duo exclusivity and daily UTC streak rules." />
       )}
 
-      {showActiveDuo && activeDuoProfile ? (
+      {!isMockMode && duoQuery.isLoading ? (
+        <div className="dv-skeleton h-[260px] rounded-[var(--radius-xl)]" aria-busy="true" />
+      ) : showActiveDuo && activeDuoProfile ? (
         <div className="space-y-6">
-          {/* Duo partner hero card — soft-pink --duo reserved strictly for Duo */}
           <section
             aria-labelledby="duo-partner-heading"
             className="rounded-[var(--radius-xl)] border border-duo bg-bg-surface p-5 sm:p-6"
@@ -156,11 +198,7 @@ export function DuoView() {
               <div className="flex items-center gap-4">
                 <div className="flex items-center -space-x-3">
                   <div className="shrink-0 rounded-full ring-2 ring-bg-surface">
-                    <Avatar
-                      avatar={myAvatar}
-                      label={`${myNickname} (you)`}
-                      size={56}
-                    />
+                    <Avatar avatar={myAvatar} label={`${myNickname} (you)`} size={56} />
                   </div>
                   <div className="shrink-0 rounded-full ring-2 ring-duo">
                     <Avatar
@@ -279,10 +317,10 @@ export function DuoView() {
                   <span>Matches together</span>
                 </div>
                 <p className="dv-mono mt-1.5 text-2xl font-bold text-text-primary">
-                  {totals.matches}
+                  {liveActiveDuo ? liveActiveDuo.matchesTogether : totals.matches}
                 </p>
                 <p className="mt-1 text-xs leading-4 text-text-muted">
-                  Sample count across all playable games.
+                  {liveActiveDuo ? "Across all playable games." : "Sample count across all playable games."}
                 </p>
               </div>
 
@@ -301,7 +339,6 @@ export function DuoView() {
             </div>
           </section>
 
-          {/* Breakdown by game */}
           <section
             aria-labelledby="duo-breakdown-heading"
             className="rounded-[var(--radius-lg)] bg-bg-surface p-5"
@@ -310,31 +347,34 @@ export function DuoView() {
               id="duo-breakdown-heading"
               title={liveActiveDuo ? "By game" : "By game (sample)"}
             />
-            <div className="divide-y divide-border-subtle">
-              {headToHeadRows.map((row) => {
-                const game = GAME_REGISTRY[row.gameId];
-                const total = row.myWins + row.draws + row.partnerWins;
-                return (
-                  <div
-                    key={row.gameId}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                  >
-                    <div>
-                      <b className="block text-sm font-bold text-text-primary">{game.name}</b>
-                      <span className="text-xs text-text-muted">{total} matches played</span>
+            {headToHeadRows.length === 0 ? (
+              <p className="text-sm text-text-muted">No matches played together yet.</p>
+            ) : (
+              <div className="divide-y divide-border-subtle">
+                {headToHeadRows.map((row) => {
+                  const game = GAME_REGISTRY[row.gameId];
+                  const total = row.myWins + row.draws + row.partnerWins;
+                  return (
+                    <div
+                      key={row.gameId}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                    >
+                      <div>
+                        <b className="block text-sm font-bold text-text-primary">{game.name}</b>
+                        <span className="text-xs text-text-muted">{total} matches played</span>
+                      </div>
+                      <div className="dv-mono flex items-center gap-3 text-sm font-semibold">
+                        <span className="text-info">{row.myWins}W</span>
+                        <span className="text-text-muted">{row.draws}D</span>
+                        <span className="text-duo">{row.partnerWins}L</span>
+                      </div>
                     </div>
-                    <div className="dv-mono flex items-center gap-3 text-sm font-semibold">
-                      <span className="text-info">{row.myWins}W</span>
-                      <span className="text-text-muted">{row.draws}D</span>
-                      <span className="text-duo">{row.partnerWins}L</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
-          {/* End Duo footer action */}
           <section
             aria-labelledby="duo-manage-heading"
             className="rounded-[var(--radius-lg)] border border-border-subtle bg-bg-surface p-5"
@@ -346,8 +386,7 @@ export function DuoView() {
                 </h2>
                 <p className="mt-1 text-xs leading-5 text-text-muted">
                   Ending a Duo resets your shared streak and stats (match history stays). You remain
-                  ordinary friends. In production, a 24-hour cooldown applies before starting a new
-                  Duo.
+                  ordinary friends. A 24-hour cooldown applies before starting a new Duo.
                 </p>
               </div>
               <Button
@@ -370,16 +409,29 @@ export function DuoView() {
           <ConfirmDialog
             open={confirmEndOpen}
             title={`End Duo with ${activeDuoProfile.nickname}?`}
-            description="Your shared streak and Duo stats reset immediately, while match history stays. You remain ordinary friends. A 24-hour cooldown applies in production before choosing another Duo. (Mock preview)"
+            description="Your shared streak and Duo stats reset immediately, while match history stays. You remain ordinary friends. A 24-hour cooldown applies before choosing another Duo."
             confirmLabel="End Duo"
             cancelLabel="Keep Duo"
-            onConfirm={() => {
-              const res = endActiveDuo(activeDuoProfile.uid);
-              if (res.ok) {
-                pushToast(
-                  `Ended Duo with ${activeDuoProfile.nickname} (mock preview — streak reset)`,
-                  "info",
-                );
+            onConfirm={async () => {
+              if (isMockMode) {
+                const res = endActiveDuo(activeDuoProfile.uid);
+                if (res.ok) {
+                  pushToast(
+                    `Ended Duo with ${activeDuoProfile.nickname} (mock preview — streak reset)`,
+                    "info",
+                  );
+                }
+              } else {
+                try {
+                  if (isInThisDuoVoice) await leaveParty();
+                  await endDuoMut.mutateAsync();
+                  pushToast(`Ended Duo with ${activeDuoProfile.nickname}.`, "info");
+                } catch (err) {
+                  pushToast(
+                    err instanceof DuoVerseApiError ? err.message : "Could not end Duo.",
+                    "error",
+                  );
+                }
               }
               setConfirmEndOpen(false);
             }}
@@ -401,12 +453,17 @@ export function DuoView() {
             Pick one close friend as your Duo to track daily UTC play streaks and head-to-head
             results together. Duo invitations are separate from ordinary friend requests.
           </p>
+          {cooldownUntilIso && (
+            <p className="mt-2 text-xs font-medium text-warning">
+              Duo cooldown active until {new Date(cooldownUntilIso).toLocaleString()}.
+            </p>
+          )}
           <p className="dv-mono mt-2 text-xs text-text-muted">Your ID: {myUid}</p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
             <Button asChild className="bg-duo text-text-on-accent hover:opacity-90">
               <Link href={ROUTES.friends}>Choose a friend</Link>
             </Button>
-            {previewEmpty && activeDuoProfile && (
+            {isMockMode && previewEmpty && activeDuoProfile && (
               <Button variant="secondary" onClick={() => setPreviewEmpty(false)}>
                 Return to active Duo preview
               </Button>
@@ -415,14 +472,112 @@ export function DuoView() {
         </section>
       )}
 
-      {/* Pending Duo requests (kept strictly separate from ordinary friend requests) */}
-      {(incomingDuo.length > 0 || outgoingDuo.length > 0) && (
+      {(mockIncoming.length > 0 ||
+        mockOutgoing.length > 0 ||
+        liveIncoming.length > 0 ||
+        liveOutgoing.length > 0) && (
         <section
           aria-labelledby="pending-duo-heading"
-          className="rounded-[var(--radius-lg)] bg-bg-surface p-5 space-y-3"
+          className="space-y-3 rounded-[var(--radius-lg)] bg-bg-surface p-5"
         >
           <SectionHeader id="pending-duo-heading" title="Pending Duo requests" />
-          {incomingDuo.map((person) => (
+          {liveIncoming.map((req) => (
+            <div
+              key={req.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-duo bg-bg-raised p-3"
+            >
+              <div className="flex items-center gap-3">
+                <Avatar
+                  avatar={req.from.avatar}
+                  label={req.from.nickname}
+                  size={40}
+                  presence={req.from.presence}
+                />
+                <div>
+                  <b className="block text-sm font-bold text-text-primary">{req.from.nickname}</b>
+                  <span className="text-xs text-text-muted">Invited you to be their Duo</span>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  className="bg-duo text-text-on-accent hover:opacity-90"
+                  loading={acceptDuoMut.isPending}
+                  onClick={async () => {
+                    try {
+                      await acceptDuoMut.mutateAsync(req.id);
+                      pushToast(`${req.from.nickname} is now your Duo!`, "success");
+                    } catch (err) {
+                      pushToast(
+                        err instanceof DuoVerseApiError ? err.message : "Could not accept Duo.",
+                        "error",
+                      );
+                    }
+                  }}
+                >
+                  Accept
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={declineDuoMut.isPending}
+                  onClick={async () => {
+                    try {
+                      await declineDuoMut.mutateAsync(req.id);
+                      pushToast("Duo request declined.", "info");
+                    } catch (err) {
+                      pushToast(
+                        err instanceof DuoVerseApiError ? err.message : "Could not decline Duo.",
+                        "error",
+                      );
+                    }
+                  }}
+                >
+                  Decline
+                </Button>
+              </div>
+            </div>
+          ))}
+
+          {liveOutgoing.map((req) => (
+            <div
+              key={req.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] bg-bg-raised p-3"
+            >
+              <div className="flex items-center gap-3">
+                <Avatar
+                  avatar={req.from.avatar}
+                  label={req.toUid}
+                  size={40}
+                  presence={req.from.presence}
+                />
+                <div>
+                  <b className="dv-mono block text-sm font-bold text-text-primary">{req.toUid}</b>
+                  <span className="text-xs text-text-muted">Waiting for Duo reply</span>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={cancelDuoMut.isPending}
+                onClick={async () => {
+                  try {
+                    await cancelDuoMut.mutateAsync(req.id);
+                    pushToast("Cancelled Duo request.", "info");
+                  } catch (err) {
+                    pushToast(
+                      err instanceof DuoVerseApiError ? err.message : "Could not cancel request.",
+                      "error",
+                    );
+                  }
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          ))}
+
+          {mockIncoming.map((person) => (
             <div
               key={person.uid}
               className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-duo bg-bg-raised p-3"
@@ -464,7 +619,7 @@ export function DuoView() {
             </div>
           ))}
 
-          {outgoingDuo.map((person) => (
+          {mockOutgoing.map((person) => (
             <div
               key={person.uid}
               className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] bg-bg-raised p-3"

@@ -95,6 +95,18 @@ export async function acceptDuoRequestWithApi(id: string) {
   });
 }
 
+export async function declineDuoRequestWithApi(id: string) {
+  return apiRequest<void>(`/api/v1/duo/requests/${encodeURIComponent(id)}/decline`, {
+    method: "POST",
+  });
+}
+
+export async function cancelDuoRequestWithApi(id: string) {
+  return apiRequest<void>(`/api/v1/duo/requests/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
 export async function endDuoWithApi() {
   return apiRequest("/api/v1/duo/end", {
     method: "POST",

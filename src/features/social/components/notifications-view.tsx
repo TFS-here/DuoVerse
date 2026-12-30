@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Bell, CheckCheck } from "lucide-react";
@@ -7,7 +8,18 @@ import { Avatar } from "@/components/shared/avatar";
 import { EmptyState } from "@/components/shared/empty-state";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { Button } from "@/components/ui/button";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import {
+  useAcceptFriendRequestMutation,
+  useDeclineFriendRequestMutation,
+  useMarkAllNotificationsReadMutation,
+  useMarkNotificationReadMutation,
+  useNotificationsQuery,
+} from "@/features/social/hooks/use-social-queries";
+import { mapNotificationDtoToItem } from "@/features/social/social-mappers";
+import { DuoVerseApiError } from "@/lib/api/client";
 import { ROUTES } from "@/lib/constants/routes";
+import { isMockMode } from "@/lib/env";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
@@ -18,7 +30,10 @@ type NotificationFilter = "all" | "unread";
 
 export function NotificationsView() {
   const router = useRouter();
-  const notifications = useSocialStore((s) => s.notifications);
+  const authQuery = useAuthSession();
+  const isAuthedLive = !isMockMode && Boolean(authQuery.data?.user);
+
+  const mockNotifications = useSocialStore((s) => s.notifications);
   const acceptFriendReq = useSocialStore((s) => s.acceptFriendReq);
   const declineFriendReq = useSocialStore((s) => s.declineFriendReq);
   const markNotificationRead = useSocialStore((s) => s.markNotificationRead);
@@ -29,9 +44,38 @@ export function NotificationsView() {
   const pushToast = useToastStore((s) => s.push);
 
   const [filter, setFilter] = useState<NotificationFilter>("all");
-  const unreadCount = notifications.filter((n) => !n.read).length;
-  const visible =
-    filter === "unread" ? notifications.filter((n) => !n.read) : notifications;
+  const liveQuery = useNotificationsQuery(filter, isAuthedLive);
+  const markReadMut = useMarkNotificationReadMutation();
+  const markAllMut = useMarkAllNotificationsReadMutation();
+  const acceptReqMut = useAcceptFriendRequestMutation();
+  const declineReqMut = useDeclineFriendRequestMutation();
+
+  if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
+    return (
+      <div className="mx-auto max-w-[840px] space-y-6">
+        <EmptyState
+          message="Sign in to view your notifications."
+          action={
+            <Button asChild>
+              <Link href={ROUTES.login}>Log in</Link>
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const notifications = isMockMode
+    ? mockNotifications
+    : (liveQuery.data?.items ?? []).map(mapNotificationDtoToItem);
+  const unreadCount = isMockMode
+    ? mockNotifications.filter((n) => !n.read).length
+    : (liveQuery.data?.unreadCount ?? 0);
+  const visible = isMockMode
+    ? filter === "unread"
+      ? notifications.filter((n) => !n.read)
+      : notifications
+    : notifications;
 
   return (
     <div className="mx-auto max-w-[840px] space-y-6">
@@ -66,9 +110,22 @@ export function NotificationsView() {
           size="sm"
           variant="secondary"
           disabled={unreadCount === 0}
-          onClick={() => {
-            markAllNotificationsRead();
-            pushToast("All notifications marked as read (mock preview)", "success");
+          loading={markAllMut.isPending}
+          onClick={async () => {
+            if (isMockMode) {
+              markAllNotificationsRead();
+              pushToast("All notifications marked as read (mock preview)", "success");
+              return;
+            }
+            try {
+              await markAllMut.mutateAsync();
+              pushToast("All notifications marked as read", "success");
+            } catch (err) {
+              pushToast(
+                err instanceof DuoVerseApiError ? err.message : "Could not update notifications.",
+                "error",
+              );
+            }
           }}
         >
           <CheckCheck className="h-4 w-4" aria-hidden="true" />
@@ -76,9 +133,13 @@ export function NotificationsView() {
         </Button>
       </div>
 
-      <MockNotice message="Mock notifications — no push notification service is active. 30-day retention will be enforced by the backend database later, not client-only state." />
+      {isMockMode && (
+        <MockNotice message="Mock notifications — no push notification service is active. 30-day retention will be enforced by the backend database later, not client-only state." />
+      )}
 
-      {visible.length === 0 ? (
+      {!isMockMode && liveQuery.isLoading ? (
+        <div className="dv-skeleton h-32 rounded-[var(--radius-lg)]" aria-busy="true" />
+      ) : visible.length === 0 ? (
         <EmptyState
           message={
             filter === "unread"
@@ -128,7 +189,14 @@ export function NotificationsView() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => markNotificationRead(item.id)}
+                    loading={markReadMut.isPending}
+                    onClick={() => {
+                      if (isMockMode) {
+                        markNotificationRead(item.id);
+                      } else {
+                        void markReadMut.mutateAsync(item.id).catch(() => {});
+                      }
+                    }}
                   >
                     Mark read
                   </Button>
@@ -139,10 +207,25 @@ export function NotificationsView() {
                 <div className="ml-[52px] mt-3 flex flex-wrap gap-2">
                   <Button
                     size="sm"
-                    onClick={() => {
-                      const res = acceptFriendReq(item.actor!.uid);
-                      if (res.ok) {
-                        pushToast(`Accepted ${item.actor!.nickname}’s request (mock preview)`, "success");
+                    loading={acceptReqMut.isPending}
+                    onClick={async () => {
+                      if (isMockMode) {
+                        const res = acceptFriendReq(item.actor!.uid);
+                        if (res.ok) {
+                          pushToast(`Accepted ${item.actor!.nickname}’s request (mock preview)`, "success");
+                        }
+                        return;
+                      }
+                      if (!item.requestId) return;
+                      try {
+                        await acceptReqMut.mutateAsync(item.requestId);
+                        await markReadMut.mutateAsync(item.id).catch(() => {});
+                        pushToast(`Accepted ${item.actor!.nickname}’s request`, "success");
+                      } catch (err) {
+                        pushToast(
+                          err instanceof DuoVerseApiError ? err.message : "Could not accept request.",
+                          "error",
+                        );
                       }
                     }}
                   >
@@ -151,9 +234,24 @@ export function NotificationsView() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => {
-                      const res = declineFriendReq(item.actor!.uid);
-                      if (res.ok) pushToast("Request declined (mock preview)", "info");
+                    loading={declineReqMut.isPending}
+                    onClick={async () => {
+                      if (isMockMode) {
+                        const res = declineFriendReq(item.actor!.uid);
+                        if (res.ok) pushToast("Request declined (mock preview)", "info");
+                        return;
+                      }
+                      if (!item.requestId) return;
+                      try {
+                        await declineReqMut.mutateAsync(item.requestId);
+                        await markReadMut.mutateAsync(item.id).catch(() => {});
+                        pushToast("Request declined", "info");
+                      } catch (err) {
+                        pushToast(
+                          err instanceof DuoVerseApiError ? err.message : "Could not decline request.",
+                          "error",
+                        );
+                      }
                     }}
                   >
                     Decline
@@ -174,7 +272,11 @@ export function NotificationsView() {
                         const code = item.roomCode ?? "K7QM4X";
                         setActiveRoom({ code, gameId: "tic-tac-toe" });
                         initRoom(code, "tic-tac-toe");
-                        markNotificationRead(item.id);
+                        if (isMockMode) {
+                          markNotificationRead(item.id);
+                        } else {
+                          void markReadMut.mutateAsync(item.id).catch(() => {});
+                        }
                         router.push(ROUTES.room(code));
                       }}
                     >
