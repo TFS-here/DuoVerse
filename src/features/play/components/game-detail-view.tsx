@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, ViewTransition } from "react";
 import { ArrowLeft, Hash, Loader2, Plus, Search, X } from "lucide-react";
 import type { MatchmakingQueueStatusDTO } from "@duoverse/contracts";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -182,20 +182,22 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
     <div className="mx-auto max-w-[1000px] space-y-6">
       <div>
         <Button asChild variant="ghost" size="sm">
-          <Link href={ROUTES.play}>
+          <Link href={ROUTES.play} transitionTypes={["nav-back"]}>
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             All games
           </Link>
         </Button>
       </div>
 
-      <section className="grid overflow-hidden rounded-[var(--radius-xl)] bg-bg-surface sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <GameArt gameId={game.artKey} className="h-full" />
-        <div className="flex flex-col justify-center p-5 sm:p-6">
-          <span className="text-xs font-medium text-text-muted">
+      <section className="dv-surface grid overflow-hidden rounded-[var(--radius-xl)] sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+        <ViewTransition name={`game-art-${game.id}`} share="dv-vt-morph" default="none">
+          <GameArt gameId={game.artKey} className="h-full" />
+        </ViewTransition>
+        <div className="flex flex-col justify-center p-5 sm:p-7">
+          <span className="dv-mono text-xs text-text-muted">
             {game.playersLabel} · {game.roundLengthLabel}
           </span>
-          <h2 className="mt-1 font-display text-[24px] font-semibold leading-8 text-text-primary sm:text-[28px] sm:leading-9">
+          <h2 className="mt-1.5 font-display text-[24px] font-semibold leading-8 tracking-[-0.02em] text-text-primary sm:text-[28px] sm:leading-9">
             {game.name}
           </h2>
           <p className="mt-2 text-sm leading-5 text-text-secondary sm:text-base sm:leading-6">
@@ -209,8 +211,8 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
             />
           )}
 
-          <div className="mt-5 flex flex-wrap gap-3">
-            <Button size="lg" onClick={handleCreateRoom}>
+          <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:gap-3">
+            <Button size="lg" className="w-full sm:w-auto" onClick={handleCreateRoom}>
               <Plus className="h-5 w-5" aria-hidden="true" />
               Create room
             </Button>
@@ -219,6 +221,7 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
                 <Button
                   size="lg"
                   variant="secondary"
+                  className="w-full sm:w-auto"
                   loading={queueBusy}
                   onClick={() => void handleCancelSearch()}
                 >
@@ -230,6 +233,7 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
                 <Button
                   size="lg"
                   variant="secondary"
+                  className="w-full sm:w-auto"
                   loading={queueBusy}
                   onClick={() => void handleFindOpponent()}
                 >
@@ -237,7 +241,7 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
                   Find opponent
                 </Button>
               ))}
-            <Button size="lg" variant="secondary" onClick={openJoinCode}>
+            <Button size="lg" variant="secondary" className="w-full sm:w-auto" onClick={openJoinCode}>
               <Hash className="h-5 w-5" aria-hidden="true" />
               Join with code
             </Button>

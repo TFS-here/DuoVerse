@@ -15,7 +15,7 @@ export function PlayerStrip({ me, isNewPlayer }: PlayerStripProps) {
     >
       <Avatar avatar={me.avatar} label={`${me.nickname} avatar`} size={64} />
       <div className="min-w-[200px] flex-1">
-        <h2 className="text-[20px] font-bold leading-7 text-text-primary sm:text-[22px]">
+        <h2 className="text-[20px] font-semibold leading-7 tracking-[-0.015em] text-text-primary sm:text-[22px]">
           {isNewPlayer ? `Welcome, ${me.nickname}` : me.nickname}
         </h2>
         <XpBar level={me.level} xp={me.xp} />

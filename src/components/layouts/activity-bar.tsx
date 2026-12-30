@@ -271,7 +271,7 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
       <div
         role="region"
         aria-label="Activity bar"
-        className="fixed inset-x-0 z-[var(--z-bar)] flex h-[var(--activity)] items-center justify-between gap-2 bg-bg-overlay px-3 sm:px-4"
+        className="fixed inset-x-0 z-[var(--z-bar)] flex h-[var(--activity)] items-center justify-between gap-2 border-t border-border-subtle bg-bg-overlay/95 px-3 backdrop-blur-md shadow-[0_-8px_24px_rgb(0_0_0_/_0.32)] sm:px-4"
         style={{ bottom: "calc(var(--tabs) + env(safe-area-inset-bottom))" }}
       >
         <div className="flex min-w-0 items-center gap-2">

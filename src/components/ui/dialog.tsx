@@ -16,7 +16,10 @@ export const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
-    className={cn("fixed inset-0 z-[var(--z-modal)] bg-[var(--scrim)]", className)}
+    className={cn(
+      "dv-overlay fixed inset-0 z-[var(--z-modal)] bg-[var(--scrim)] backdrop-blur-[2px]",
+      className,
+    )}
     {...props}
   />
 ));
@@ -28,9 +31,9 @@ export interface ResponsiveDialogContentProps
 }
 
 /**
- * Responsive modal per Stage 3/4:
- * - Mobile (<640px): bottom sheet anchored to bottom with rounded top corners
- * - Tablet/Desktop (>=640px): centered 480px dialog with rounded-xl corners
+ * Responsive modal / sheet with GPU-composited open & exit animations:
+ * - Mobile (<640px): bottom sheet sliding in with --ease-drawer
+ * - Tablet/Desktop (>=640px): centered 480px dialog scaling from 0.96 → 1
  */
 export const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
@@ -41,7 +44,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed inset-x-0 bottom-0 z-[var(--z-modal)] max-h-[90dvh] w-full overflow-y-auto",
+        "dv-dialog fixed inset-x-0 bottom-0 z-[var(--z-modal)] max-h-[90dvh] w-full overflow-y-auto",
         "rounded-t-[var(--radius-xl)] bg-bg-overlay p-6 text-text-primary shadow-overlay-panel",
         "sm:inset-auto sm:left-1/2 sm:top-1/2 sm:w-[480px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[var(--radius-xl)]",
         "border border-border-subtle outline-none",
@@ -49,11 +52,15 @@ export const DialogContent = React.forwardRef<
       )}
       {...props}
     >
+      <div
+        aria-hidden="true"
+        className="mx-auto mb-4 h-1 w-9 rounded-full bg-[rgb(244_242_236_/_0.18)] sm:hidden"
+      />
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close
           aria-label="Close dialog"
-          className="absolute right-3 top-3 inline-grid h-11 w-11 place-items-center rounded-[var(--radius-md)] text-text-secondary transition-colors hover:bg-bg-raised hover:text-text-primary"
+          className="absolute right-3 top-3 inline-grid h-10 w-10 place-items-center rounded-[var(--radius-sm)] text-text-secondary transition-[background-color,color,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:bg-bg-raised hover:text-text-primary active:scale-[0.94]"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </DialogPrimitive.Close>
@@ -73,7 +80,7 @@ export const DialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className={cn("text-[22px] font-bold leading-7 text-text-primary", className)}
+    className={cn("text-[20px] font-semibold leading-7 tracking-[-0.01em] text-text-primary", className)}
     {...props}
   />
 ));

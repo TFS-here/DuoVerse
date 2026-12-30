@@ -1,56 +1,58 @@
 /*
- * DuoVerse Design Tokens — Single Source of Truth
- * Extracted from Stage 3 of docs/reference/DuoVerse UI UX specification.docx
- * and verified against docs/reference/DuoVerse Home dashboard.html.
- *
- * Dark theme only for Release 1. Semantic variables allow a future light theme
- * without rewriting component styles.
+ * DuoVerse Design Tokens — Midnight Tabletop
+ * Tactile dark obsidian-slate lounge with warm brass-amber & teal-ceramic accents,
+ * machined hairline borders, crisp ivory typography, and GPU-first motion curves.
  */
 
 :root {
   color-scheme: dark;
 
-  /* Surfaces: depth comes from lightness, not shadow */
-  --bg-base: #0f0c20;
-  --bg-surface: #181433; /* cards, rail, tab bar */
-  --bg-raised: #221d45; /* inputs, hover, nested cards */
-  --bg-overlay: #2c2657; /* dialogs, sheets, menus, toasts, activity bar */
-  --border-subtle: #352e66; /* decorative dividers only */
-  --border-strong: #7a72b8; /* inputs, secondary buttons (min 3.24:1) */
-  --scrim: rgb(8 6 18 / 0.72);
+  /* Surfaces: warm obsidian-slate ramp; depth comes from step + subtle top edge */
+  --bg-base: #0e1013; /* viewport canvas */
+  --bg-surface: #15181e; /* cards, rail, tab bar */
+  --bg-raised: #1d2129; /* inputs, hover, nested rows */
+  --bg-overlay: #252a34; /* dialogs, sheets, menus, toasts, activity bar */
+  --border-subtle: rgb(244 242 236 / 0.08); /* quiet machined hairlines */
+  --border-strong: #636a78; /* inputs, secondary buttons (>= 3.2:1) */
+  --scrim: rgb(6 7 10 / 0.72);
+  --surface-highlight: inset 0 1px 0 rgb(244 242 236 / 0.07);
 
   /* Text */
-  --text-primary: #f5f3ff; /* min 12.58:1 */
-  --text-secondary: #c4bfe6; /* min 7.85:1 */
-  --text-muted: #a29ccb; /* min 5.36:1 */
-  --text-on-accent: #150f2e; /* mandatory on any accent or status fill (min 5.34:1) */
+  --text-primary: #f4f2ec; /* warm ivory (>= 13:1) */
+  --text-secondary: #b2b6be; /* cool warm-slate (>= 7.5:1) */
+  --text-muted: #949aa6; /* accessible muted meta (>= 5.0:1 on overlay) */
+  --text-on-accent: #0e1013; /* mandatory dark ink on filled accents */
 
-  /* Accents and status (one job per color) */
-  --primary: #a78bfa; /* actions and selection */
-  --primary-hover: #bba4ff;
-  --primary-pressed: #9575f0;
-  --duo: #f7a8d2; /* Duo only, nothing else */
-  --live: #ff4fd8; /* live speaking ring and celebration moments */
-  --info: #5eddf0; /* focus, information, player 1 */
-  --success: #4ade9a; /* completed, online, voice connected */
-  --warning: #ffc857; /* warnings, player 2, active mute/deafen toggle */
-  --danger: #ff7a66; /* errors and destructive actions */
+  /* Primary CTA (crisp off-white on dark tabletop) & disciplined accents */
+  --cta-bg: #f4f2ec;
+  --cta-hover: #e5e1d6;
+  --cta-pressed: #d7d2c6;
+  --primary: #f0a44d; /* warm brass-amber: active selection & key emphasis */
+  --primary-hover: #f5b66c;
+  --primary-pressed: #dd923c;
+  --duo: #ee8a8e; /* mutual Duo bond only */
+  --live: #3ed598; /* live speaking ring & active voice indicator */
+  --info: #4dd0c4; /* focus ring, info, player 1 */
+  --success: #3ed598; /* completed, online, voice connected */
+  --warning: #f0a44d; /* warnings, mute/deafen toggle */
+  --danger: #f07167; /* errors and destructive actions */
 
   /* Games and chat */
-  --player-1: #5eddf0; /* X, solid disc */
-  --player-2: #ffc857; /* O, ringed disc */
-  --bubble-mine: #3d3178;
+  --player-1: #4dd0c4; /* X, solid teal-ceramic disc */
+  --player-2: #f0a44d; /* O, ringed brass-amber disc */
+  --bubble-mine: #1f3338;
 
-  /* Effects */
-  --gradient-brand: linear-gradient(135deg, #a78bfa, #f7a8d2); /* Home hero & XP bar only */
-  --shadow-overlay: 0 16px 48px rgb(0 0 0 / 0.5);
+  /* Effects: grounded tabletop depth, zero neon bloom */
+  --gradient-brand: linear-gradient(90deg, #4dd0c4, #f0a44d); /* XP bar progress only */
+  --shadow-overlay: 0 20px 56px rgb(0 0 0 / 0.56), 0 0 0 1px rgb(244 242 236 / 0.08);
   --shadow-glow:
-    0 0 0 1px rgb(167 139 250 / 0.5),
-    0 8px 32px rgb(167 139 250 / 0.25); /* active turn, win, or one featured game per screen */
-  --focus-outline: 2px solid #5eddf0; /* outline-offset: 2px */
+    0 0 0 1px rgb(240 164 77 / 0.34),
+    0 12px 32px rgb(0 0 0 / 0.42); /* active turn, win, featured card only */
+  --shadow-card: 0 1px 0 rgb(244 242 236 / 0.05) inset, 0 8px 24px rgb(0 0 0 / 0.24);
+  --focus-outline: 2px solid #4dd0c4; /* outline-offset: 2px */
 
-  /* Hero hover overlay on brand gradient */
-  --hero-secondary-hover: rgb(21 15 46 / 0.12);
+  /* Subtle dark scrim hover on translucent actions over hero art */
+  --hero-secondary-hover: rgb(244 242 236 / 0.1);
 
   /* Typography — bound to next/font/google variables on <html> */
   --font-display:
@@ -70,25 +72,34 @@
   --space-12: 48px;
   --space-16: 64px;
 
-  /* Shape and control heights */
+  /* Nested shape scale and control heights */
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
-  --radius-xl: 24px;
+  --radius-xl: 20px;
   --radius-full: 999px;
   --control-sm: 32px;
   --control-md: 44px;
-  --control-lg: 52px;
+  --control-lg: 50px;
 
-  /* Motion */
-  --dur-press: 100ms;
+  /* Motion — strong exponential curves (no weak ease-out or ease-in on UI) */
+  --dur-press: 110ms;
   --dur-fast: 160ms;
   --dur-base: 220ms;
+  --dur-overlay: 260ms;
   --dur-slow: 320ms;
-  --dur-celebrate: 700ms;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-enter: cubic-bezier(0, 0, 0, 1);
-  --ease-exit: cubic-bezier(0.3, 0, 1, 1);
+  --dur-celebrate: 640ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-standard: var(--ease-out);
+  --ease-enter: var(--ease-out);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* View Transition timings */
+  --vt-exit: 140ms;
+  --vt-enter: 200ms;
+  --vt-move: 280ms;
 
   /* Layers */
   --z-sticky: 10;
@@ -126,8 +137,6 @@
   }
 }
 
-/* Future light theme hook: [data-theme="light"] { ... } */
-
 @theme inline {
   --color-bg-base: var(--bg-base);
   --color-bg-surface: var(--bg-surface);
@@ -142,6 +151,9 @@
   --color-text-muted: var(--text-muted);
   --color-text-on-accent: var(--text-on-accent);
 
+  --color-cta-bg: var(--cta-bg);
+  --color-cta-hover: var(--cta-hover);
+  --color-cta-pressed: var(--cta-pressed);
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-pressed: var(--primary-pressed);

@@ -11,6 +11,40 @@
     line-height: 24px;
     min-height: 100dvh;
     overflow-x: clip;
+    caret-color: var(--primary);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: rgb(240 164 77 / 0.28);
+    color: var(--text-primary);
+  }
+
+  /* Subtle dark scrollbars matching the obsidian tabletop */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(244 242 236 / 0.16) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgb(244 242 236 / 0.16);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(244 242 236 / 0.28);
   }
 
   button,
@@ -32,16 +66,26 @@
     opacity: 0.4;
   }
 
+  a {
+    text-underline-offset: 4px;
+  }
+
   :focus-visible {
     outline: var(--focus-outline);
     outline-offset: 2px;
   }
 
-  /* Ensure inputs stay at >=16px so iOS Safari never auto-zooms */
+  /* Keep inputs >= 16px so iOS Safari never auto-zooms */
   input,
   textarea,
   select {
     font-size: 16px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 }
 
@@ -62,7 +106,7 @@
   border: 1px solid var(--border-strong);
 }
 
-/* Brand gradient & glow utilities — strictly restricted per Stage 3 rules */
+/* Surface helpers: subtle machined top edge + grounded shadow */
 .bg-brand-gradient {
   background: var(--gradient-brand);
 }
@@ -75,7 +119,29 @@
   box-shadow: var(--shadow-overlay);
 }
 
-/* Button touch-target rule: 44px by default; 32px only on fine pointer (mouse/trackpad) */
+.dv-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--surface-highlight);
+}
+
+.dv-surface-raised {
+  background-color: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--surface-highlight);
+}
+
+/* Machined room-code ticket signature */
+.dv-ticket {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.14em;
+  background-color: var(--bg-raised);
+  border: 1px solid rgb(244 242 236 / 0.14);
+  box-shadow: inset 0 1px 0 rgb(244 242 236 / 0.08);
+}
+
+/* Button touch-target rule: 44px default; 32px only on fine pointer */
 .dv-btn-sm {
   min-height: var(--control-md);
   padding-inline: var(--space-4);
@@ -102,13 +168,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Skeleton shimmer-free subtle pulse (calm, respects reduced motion) */
+/* Skeleton surface (calm, zero noisy shimmer) */
 .dv-skeleton {
   background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
 }
 
-/* App shell structural rules with container queries matching Home prototype */
+/* App shell container rules */
 .dv-shell-has-friends {
   --friends: 0px;
 }
@@ -119,19 +186,7 @@
   }
 }
 
-/* Active desktop rail left indicator bar */
-.dv-nav-active::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 10px;
-  bottom: 10px;
-  width: 4px;
-  border-radius: 0 4px 4px 0;
-  background: var(--primary);
-}
-
-/* Home container queries matching DuoVerse Home dashboard.html */
+/* Home container queries */
 .dv-home-wrap {
   max-width: 1200px;
   margin-inline: auto;
@@ -167,24 +222,15 @@
 
 .dv-hero-orbit {
   position: absolute;
-  right: -28px;
-  top: -6px;
-  width: 270px;
-  height: 220px;
+  right: 8px;
+  top: 8px;
+  width: 240px;
+  height: 194px;
   display: none;
   pointer-events: none;
 }
 
-@container (min-width: 520px) and (max-width: 579px) {
-  .dv-hero-orbit {
-    display: block;
-    right: -70px;
-    top: -20px;
-    transform: scale(0.72);
-  }
-}
-
-@container (min-width: 580px) {
+@container (min-width: 500px) {
   .dv-hero-orbit {
     display: block;
   }
@@ -213,8 +259,258 @@
 
 @container (min-width: 520px) {
   .dv-featured-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   }
+}
+
+/* ============================================================
+ * Overlay & Sheet Transitions (Radix data-state driven)
+ * GPU-only transform & opacity, strong exponential easing
+ * ============================================================ */
+@keyframes dv-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dv-scrim-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes dv-sheet-in {
+  from {
+    opacity: 0.6;
+    transform: translate3d(0, 32px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes dv-sheet-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0);
+  }
+}
+
+@keyframes dv-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes dv-dialog-out {
+  from {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97) translate3d(0, 4px, 0);
+  }
+}
+
+@keyframes dv-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes dv-popover-out {
+  from {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97) translate3d(0, -2px, 0);
+  }
+}
+
+.dv-overlay[data-state="open"] {
+  animation: dv-scrim-in 180ms var(--ease-out) both;
+}
+
+.dv-overlay[data-state="closed"] {
+  animation: dv-scrim-out 140ms var(--ease-out) both;
+}
+
+.dv-dialog[data-state="open"] {
+  animation: dv-sheet-in var(--dur-overlay) var(--ease-drawer) both;
+}
+
+.dv-dialog[data-state="closed"] {
+  animation: dv-sheet-out 170ms var(--ease-out) both;
+}
+
+@media (min-width: 640px) {
+  .dv-dialog[data-state="open"] {
+    animation: dv-dialog-in var(--dur-base) var(--ease-out) both;
+  }
+
+  .dv-dialog[data-state="closed"] {
+    animation: dv-dialog-out 150ms var(--ease-out) both;
+  }
+}
+
+.dv-popover {
+  transform-origin: var(--radix-popover-content-transform-origin, top right);
+}
+
+.dv-popover[data-state="open"] {
+  animation: dv-popover-in var(--dur-fast) var(--ease-out) both;
+}
+
+.dv-popover[data-state="closed"] {
+  animation: dv-popover-out 120ms var(--ease-out) both;
+}
+
+/* Single calm entrance utility (compositor-only, clickable immediately) */
+@keyframes dv-rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.dv-enter {
+  animation: dv-rise-in 260ms var(--ease-out) var(--enter-delay, 0ms) both;
+}
+
+/* Fine-pointer subtle hover lift for playable media cards only */
+@media (hover: hover) and (pointer: fine) {
+  .dv-card-interactive {
+    transition:
+      border-color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
+  }
+
+  .dv-card-interactive:hover {
+    border-color: rgb(244 242 236 / 0.16);
+    transform: translate3d(0, -2px, 0);
+  }
+
+  .dv-card-interactive:hover .dv-art-zoom {
+    transform: scale(1.035);
+  }
+
+  .dv-art-zoom {
+    transition: transform 320ms var(--ease-out);
+  }
+}
+
+/* ============================================================
+ * React 19 / Next.js 16 View Transitions
+ * ============================================================ */
+@keyframes dv-vt-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dv-vt-slide {
+  from {
+    transform: translate3d(var(--vt-offset, 28px), 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes dv-vt-via-blur {
+  30% {
+    filter: blur(2px);
+  }
+}
+
+::view-transition {
+  pointer-events: none;
+}
+
+/* Live root prevents static shell chrome from freezing or flashing */
+::view-transition-old(root) {
+  display: none;
+}
+
+::view-transition-new(root) {
+  animation: none;
+}
+
+::view-transition-old(.dv-vt-fade) {
+  animation: var(--vt-exit) var(--ease-out) both dv-vt-fade reverse;
+}
+
+::view-transition-new(.dv-vt-fade) {
+  animation: var(--vt-enter) var(--ease-out) 40ms both dv-vt-fade;
+}
+
+::view-transition-old(.nav-forward) {
+  --vt-offset: -24px;
+  animation:
+    var(--vt-exit) var(--ease-out) both dv-vt-fade reverse,
+    var(--vt-move) var(--ease-out) both dv-vt-slide reverse;
+}
+
+::view-transition-new(.nav-forward) {
+  --vt-offset: 28px;
+  animation:
+    var(--vt-enter) var(--ease-out) 40ms both dv-vt-fade,
+    var(--vt-move) var(--ease-out) both dv-vt-slide;
+}
+
+::view-transition-old(.nav-back) {
+  --vt-offset: 24px;
+  animation:
+    var(--vt-exit) var(--ease-out) both dv-vt-fade reverse,
+    var(--vt-move) var(--ease-out) both dv-vt-slide reverse;
+}
+
+::view-transition-new(.nav-back) {
+  --vt-offset: -28px;
+  animation:
+    var(--vt-enter) var(--ease-out) 40ms both dv-vt-fade,
+    var(--vt-move) var(--ease-out) both dv-vt-slide;
+}
+
+::view-transition-group(.dv-vt-morph) {
+  animation-duration: var(--vt-move);
+  animation-timing-function: var(--ease-in-out);
+}
+
+::view-transition-image-pair(.dv-vt-morph) {
+  animation-name: dv-vt-via-blur;
 }
 
 /* Reduced motion: both OS preference (when setting=system) and explicit setting=on */
@@ -227,6 +523,13 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
 }
 
 html[data-reduce-motion="on"] *,
@@ -236,4 +539,11 @@ html[data-reduce-motion="on"] *::after {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
+}
+
+html[data-reduce-motion="on"]::view-transition-old(*),
+html[data-reduce-motion="on"]::view-transition-new(*),
+html[data-reduce-motion="on"]::view-transition-group(*) {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
 }

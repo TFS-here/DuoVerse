@@ -38,7 +38,7 @@ export function MessageBubble({
     <motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+      transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
       className={cn(
         "flex flex-col",
         isMine ? "items-end" : "items-start",
@@ -54,7 +54,9 @@ export function MessageBubble({
       <div
         className={cn(
           "max-w-[min(78%,520px)] px-3.5 py-2.5 text-[15px] leading-6 text-text-primary",
-          isMine ? "bg-bubble-mine" : "bg-bg-raised",
+          isMine
+            ? "border border-[rgb(77_208_196_/_0.18)] bg-bubble-mine"
+            : "border border-border-subtle bg-bg-raised",
           message.redacted && "border border-border-subtle italic text-text-muted",
           // Calm asymmetric grouping radii matching modern social chat
           isMine

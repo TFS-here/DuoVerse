@@ -10,7 +10,7 @@ interface FeaturedGameCardProps {
   gameId: GameId;
 }
 
-/** Sole glow element on Home per Stage 3 rules. */
+/** Sole warm-rimmed featured moment on Home. */
 export function FeaturedGameCard({ gameId }: FeaturedGameCardProps) {
   const openCreateRoom = useOverlayStore((s) => s.openCreateRoom);
   const game = GAMES[gameId];
@@ -18,20 +18,23 @@ export function FeaturedGameCard({ gameId }: FeaturedGameCardProps) {
   return (
     <section
       aria-labelledby="featured-game-heading"
-      className="dv-featured-grid shadow-brand-glow overflow-hidden rounded-[var(--radius-xl)] bg-bg-surface [grid-area:featured]"
+      className="dv-featured-grid dv-card-interactive dv-enter shadow-brand-glow overflow-hidden rounded-[var(--radius-xl)] bg-bg-surface [grid-area:featured]"
+      style={{ ["--enter-delay" as string]: "120ms" }}
     >
       <GameArt gameId={gameId} className="h-full" />
-      <div className="self-center p-5">
-        <span className="text-xs font-medium leading-4 text-text-muted">Featured game</span>
+      <div className="self-center p-5 sm:p-6">
         <h3
           id="featured-game-heading"
-          className="mb-2 mt-1 font-display text-[24px] font-semibold leading-8 text-text-primary"
+          className="font-display text-[20px] font-semibold leading-7 tracking-[-0.015em] text-text-primary sm:text-[22px]"
         >
           {game.name}
         </h3>
-        <p className="text-sm leading-5 text-text-secondary">{game.description}</p>
+        <p className="mt-1 text-xs text-text-muted">
+          {game.playersLabel} · {game.roundLengthLabel}
+        </p>
+        <p className="mt-2.5 text-sm leading-5 text-text-secondary">{game.description}</p>
         <Button
-          variant="secondary"
+          variant="accent"
           className="mt-4"
           onClick={() => openCreateRoom(gameId)}
         >

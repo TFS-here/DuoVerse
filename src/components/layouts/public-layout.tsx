@@ -21,9 +21,9 @@ export function PublicLayout({ children }: PublicLayoutProps) {
       <header className="flex h-16 items-center justify-between gap-3 border-b border-border-subtle px-4 sm:px-6">
         <Link
           href={ROUTES.landing}
-          className="inline-flex shrink-0 items-center gap-2.5 font-display text-[17px] font-bold leading-6 text-text-primary"
+          className="inline-flex shrink-0 items-center gap-2.5 font-display text-[15px] font-semibold tracking-[-0.01em] text-text-primary"
         >
-          <Logo size={32} />
+          <Logo size={28} />
           <span>DuoVerse</span>
         </Link>
 
@@ -58,7 +58,7 @@ export function PublicLayout({ children }: PublicLayoutProps) {
           <span>
             {isMockMode
               ? "DuoVerse · Mock frontend preview"
-              : "DuoVerse · Closed Beta (Draft Policies)"}
+              : "DuoVerse · Closed Beta"}
           </span>
           <div className="flex flex-wrap gap-4">
             <Link href={ROUTES.terms} className="hover:text-text-primary">

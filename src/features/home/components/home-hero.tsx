@@ -57,82 +57,72 @@ export function HomeHero({
   return (
     <section
       aria-labelledby="home-hero-heading"
-      className="bg-brand-gradient dv-hero-container relative overflow-hidden rounded-[var(--radius-xl)] text-text-on-accent [grid-area:hero]"
+      className="dv-surface dv-hero-container dv-enter relative overflow-hidden rounded-[var(--radius-xl)] [grid-area:hero]"
     >
       <BrandHeroOrbit />
 
-      <div className="relative px-5 pb-5 pt-6">
+      <div className="relative px-5 pb-5 pt-6 sm:px-6 sm:pt-7">
         <h2
           id="home-hero-heading"
-          className="max-w-[13ch] font-display text-[30px] font-bold leading-[38px] tracking-[-0.01em] text-text-on-accent"
+          className="max-w-[14ch] font-display text-[26px] font-semibold leading-[1.2] tracking-[-0.02em] text-text-primary sm:text-[30px]"
         >
           {isNewPlayer ? "Bring a friend into your verse" : "Play with friends"}
         </h2>
 
-        <p className="mt-2 max-w-[34ch] font-medium leading-6 text-text-on-accent">
+        <p className="mt-2 max-w-[36ch] text-[15px] leading-6 text-text-secondary">
           {isNewPlayer
-            ? "Share your ID, or add a friend by theirs."
-            : `${onlineFriends.length} friends are online right now.`}
+            ? "Share your player ID, or add a friend by theirs."
+            : `${onlineFriends.length} ${onlineFriends.length === 1 ? "friend is" : "friends are"} online right now.`}
         </p>
 
-        <div className="mt-5 flex flex-wrap gap-3">
+        <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:gap-3">
           {isNewPlayer ? (
-            <Button
-              asChild
-              size="lg"
-              className="bg-text-on-accent text-text-primary hover:bg-bg-overlay focus-visible:outline-[var(--text-on-accent)]"
-            >
+            <Button asChild size="lg" className="w-full sm:w-auto">
               <Link href={ROUTES.friendsFind}>
-                <Users className="h-5 w-5" aria-hidden="true" />
+                <Users className="h-[18px] w-[18px]" aria-hidden="true" />
                 Add a friend
               </Link>
             </Button>
           ) : (
-            <Button
-              size="lg"
-              onClick={() => openCreateRoom()}
-              className="bg-text-on-accent text-text-primary hover:bg-bg-overlay focus-visible:outline-[var(--text-on-accent)]"
-            >
-              <Plus className="h-5 w-5" aria-hidden="true" />
+            <Button size="lg" className="w-full sm:w-auto" onClick={() => openCreateRoom()}>
+              <Plus className="h-[18px] w-[18px]" aria-hidden="true" />
               Create room
             </Button>
           )}
 
-          <Button
-            size="lg"
-            variant="secondary"
-            onClick={openJoinCode}
-            className="border-text-on-accent text-text-on-accent hover:bg-[var(--hero-secondary-hover)] focus-visible:outline-[var(--text-on-accent)]"
-          >
-            <Hash className="h-5 w-5" aria-hidden="true" />
+          <Button size="lg" variant="secondary" className="w-full sm:w-auto" onClick={openJoinCode}>
+            <Hash className="h-[18px] w-[18px]" aria-hidden="true" />
             Join with code
           </Button>
         </div>
       </div>
 
-      {/* Nested crew surface matching prototype; neutral border for new-player UID card */}
-      <div className="dv-crew-grid relative mx-2 mb-2 rounded-[var(--radius-lg)] bg-bg-surface p-2 text-text-primary">
+      <div className="dv-crew-grid relative border-t border-border-subtle bg-bg-base/55 p-3">
         {isNewPlayer ? (
-          <div className="dv-crew-span flex flex-wrap items-center gap-3 rounded-[var(--radius-md)] border border-border-strong bg-bg-raised p-3">
+          <div className="dv-crew-span flex flex-wrap items-center gap-3 rounded-[var(--radius-md)] border border-border-subtle bg-bg-raised p-3">
             <div className="min-w-[160px] flex-1">
               <span className="block text-xs font-medium leading-4 text-text-muted">
                 Your player ID
               </span>
-              <b className="dv-mono block text-[18px] font-semibold leading-6 text-text-primary">
+              <b className="dv-ticket mt-1 inline-block rounded-[var(--radius-sm)] px-2.5 py-0.5 text-[15px] font-medium text-text-primary">
                 {me.uid}
               </b>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={handleCopyUid}>
+              <Button variant="secondary" size="sm" onClick={handleCopyUid}>
                 <Copy className="h-4 w-4" aria-hidden="true" />
                 Copy
               </Button>
-              <Button variant="secondary" onClick={handleShareUid}>
+              <Button variant="secondary" size="sm" onClick={handleShareUid}>
                 <Share2 className="h-4 w-4" aria-hidden="true" />
                 Share
               </Button>
             </div>
           </div>
+        ) : quickCrew.length === 0 ? (
+          <p className="dv-crew-span px-2 py-2 text-sm text-text-muted">
+            No friends online yet — create a room and share the code.
+          </p>
         ) : (
           quickCrew.map((friend) => (
             <PlayerRow

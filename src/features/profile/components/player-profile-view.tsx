@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ChevronRight, Copy, LogOut, Pencil, Settings, SlidersHorizontal, Sparkles, Trophy } from "lucide-react";
+import { ChevronRight, Copy, LogOut, Palette, Pencil, Settings, SlidersHorizontal, Trophy } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ErrorState } from "@/components/shared/error-state";
@@ -109,7 +109,7 @@ export function PlayerProfileView() {
 
       <section
         aria-label="Player identity"
-        className="overflow-hidden rounded-[var(--radius-xl)] bg-bg-surface"
+        className="dv-surface overflow-hidden rounded-[var(--radius-xl)]"
       >
         <div className="h-[132px] w-full sm:h-[168px]">
           <ProfileCover coverId={coverId} />
@@ -145,7 +145,7 @@ export function PlayerProfileView() {
               )}
               <Button asChild variant="secondary">
                 <Link href={ROUTES.meAvatar}>
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  <Palette className="h-4 w-4" aria-hidden="true" />
                   Edit avatar
                 </Link>
               </Button>
@@ -157,12 +157,14 @@ export function PlayerProfileView() {
           </div>
 
           <div className="mt-4">
-            <h2 className="text-[22px] font-bold leading-7 text-text-primary sm:text-[26px] sm:leading-8">
+            <h2 className="text-[22px] font-semibold leading-7 tracking-[-0.015em] text-text-primary sm:text-[26px] sm:leading-8">
               {nickname}
             </h2>
 
-            <div className="mt-1.5 flex flex-wrap items-center gap-2">
-              <span className="dv-mono text-sm font-medium text-text-muted">{uid}</span>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="dv-ticket rounded-[var(--radius-sm)] px-2.5 py-0.5 text-xs font-medium text-text-secondary">
+                {uid}
+              </span>
               <Button size="sm" variant="ghost" onClick={handleCopyUid} aria-label="Copy player ID">
                 <Copy className="h-4 w-4" aria-hidden="true" />
                 Copy

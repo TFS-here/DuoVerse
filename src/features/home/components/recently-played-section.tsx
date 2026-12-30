@@ -33,7 +33,11 @@ export function RecentlyPlayedSection({
     : recentGames;
 
   return (
-    <section aria-labelledby="recent-games-heading" className="[grid-area:recent]">
+    <section
+      aria-labelledby="recent-games-heading"
+      className="dv-enter [grid-area:recent]"
+      style={{ ["--enter-delay" as string]: "90ms" }}
+    >
       <SectionHeader
         id="recent-games-heading"
         title={isNewPlayer ? "Featured games" : "Recently played"}
@@ -58,16 +62,15 @@ export function RecentlyPlayedSection({
                 key={gameId}
                 type="button"
                 onClick={() => openCreateRoom(gameId)}
-                className="group block w-full overflow-hidden rounded-[var(--radius-lg)] bg-bg-surface text-left transition-[background-color,transform] duration-[var(--dur-fast)] hover:bg-bg-raised active:scale-[0.98]"
+                className="dv-surface dv-card-interactive group block w-full overflow-hidden rounded-[var(--radius-lg)] text-left active:scale-[0.98]"
               >
                 <GameArt gameId={gameId} />
                 <div className="px-4 pb-4 pt-3">
                   <b className="block text-base font-semibold leading-[22px] text-text-primary">
                     {game.name}
                   </b>
-                  <span className="block text-xs font-medium leading-4 text-text-muted">
-                    {game.playersLabel} · {game.roundLengthLabel}
-                    {recencyLabel ? ` · ${recencyLabel}` : ""}
+                  <span className="mt-0.5 block truncate text-xs font-medium leading-4 text-text-muted">
+                    {recencyLabel ? `${game.roundLengthLabel} · ${recencyLabel}` : `${game.playersLabel} · ${game.roundLengthLabel}`}
                   </span>
                 </div>
               </button>
@@ -76,7 +79,7 @@ export function RecentlyPlayedSection({
 
           <Link
             href={ROUTES.play}
-            className="col-span-2 flex min-h-[64px] items-center justify-center gap-2 rounded-[var(--radius-lg)] border border-dashed border-border-strong bg-transparent px-4 text-center text-text-primary transition-colors hover:bg-bg-surface active:scale-[0.98] sm:col-span-1 sm:grid sm:min-h-[160px] sm:content-center sm:place-items-center"
+            className="col-span-2 flex min-h-[64px] items-center justify-center gap-2 rounded-[var(--radius-lg)] border border-dashed border-border-subtle bg-transparent px-4 text-center text-text-secondary transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:border-border-strong hover:bg-bg-surface hover:text-text-primary active:scale-[0.98] sm:col-span-1 sm:grid sm:min-h-[160px] sm:content-center sm:place-items-center"
           >
             <Gamepad2 className="h-8 w-8 shrink-0 text-text-secondary" aria-hidden="true" />
             <b className="text-base font-semibold leading-[22px]">Browse games</b>
