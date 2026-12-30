@@ -30,6 +30,7 @@ import type {
   EmailSender,
   RateLimiter,
   SessionRevocationPublisher,
+  UserDataExport,
 } from "./auth.types";
 import {
   generateOpaqueToken,
@@ -751,5 +752,31 @@ export class AuthService {
       userAgent: meta.userAgent,
     });
     return { user: toCurrentPlayerDto(updated) };
+  }
+
+  async exportMyData(auth: AuthContext, meta: RequestMeta): Promise<UserDataExport> {
+    await this.enforceRateLimit(
+      "data_export",
+      auth.user.id,
+      AUTH_RATE_LIMITS.dataExport.limit,
+      AUTH_RATE_LIMITS.dataExport.windowSeconds,
+    );
+    const data = await this.repo.exportUserData(auth.user.id, new Date());
+    if (!data) {
+      throw new ApiException({
+        status: HttpStatus.NOT_FOUND,
+        code: "NOT_FOUND",
+        message: "Account not found.",
+      });
+    }
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "data_export_requested",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return data;
   }
 }

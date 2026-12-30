@@ -32,6 +32,7 @@ import type {
   SessionRecord,
   SessionRevocationEvent,
   SessionRevocationPublisher,
+  UserDataExport,
 } from "./auth.types";
 import {
   createSignedAnonCsrfToken,
@@ -272,6 +273,31 @@ class InMemoryAuthRepository implements AuthRepository {
     user.avatarJson = input.avatar;
     user.updatedAt = input.now;
     return user;
+  }
+
+  async exportUserData(userId: string, now: Date): Promise<UserDataExport | null> {
+    const user = this.users.get(userId);
+    if (!user) return null;
+    return {
+      exportedAtIso: now.toISOString(),
+      profile: {
+        uid: user.uid,
+        nickname: user.nickname,
+        bio: user.bio ?? "",
+        coverId: user.coverId ?? "cosmic-orbits",
+        avatar: user.avatarJson,
+        level: user.level,
+        xp: user.xp,
+        emailVerified: user.emailVerifiedAt !== null,
+        onboardingComplete: user.onboardingCompletedAt !== null,
+        createdAtIso: user.createdAt.toISOString(),
+      },
+      privacySettings: null,
+      friends: [],
+      blocks: [],
+      matchHistory: [],
+      reportsSubmitted: [],
+    };
   }
 }
 
@@ -1047,4 +1073,11 @@ test("changePassword verifies current password, keeps active session, revokes ot
     meta,
   );
   assert.equal(relogin.user.uid, user.uid);
+
+  const exported = await service.exportMyData(auth, meta);
+  assert.equal(exported.profile.uid, user.uid);
+  assert.equal("passwordHash" in exported, false);
+  assert.equal("birthDate" in exported.profile, false);
+  assert.equal("email" in exported.profile, false);
+  assert.equal(repo.audits.some((e) => e.eventType === "data_export_requested"), true);
 });

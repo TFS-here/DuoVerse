@@ -58,6 +58,49 @@ export interface AuditEventInput {
   metadata?: Record<string, string | number | boolean | null>;
 }
 
+export interface UserDataExport {
+  exportedAtIso: string;
+  profile: {
+    uid: string;
+    nickname: string | null;
+    bio: string;
+    coverId: string;
+    avatar: AvatarConfigDTO | null;
+    level: number;
+    xp: number;
+    emailVerified: boolean;
+    onboardingComplete: boolean;
+    createdAtIso: string;
+  };
+  privacySettings: {
+    findableByNickname: boolean;
+    friendRequestPolicy: string;
+    showOnlineStatus: boolean;
+    readReceipts: boolean;
+    notifyRequests: boolean;
+    notifyInvites: boolean;
+    notifyMessages: boolean;
+    notifyAnnouncements: boolean;
+  } | null;
+  friends: Array<{ uid: string; sinceIso: string }>;
+  blocks: Array<{ blockedUid: string; createdAtIso: string }>;
+  matchHistory: Array<{
+    matchId: string;
+    gameId: string;
+    seat: number;
+    score: number;
+    xpAwarded: number;
+    playedAtIso: string;
+  }>;
+  reportsSubmitted: Array<{
+    id: string;
+    targetUid: string;
+    reason: string;
+    status: string;
+    createdAtIso: string;
+  }>;
+}
+
 export interface AuthRepository {
   findUserByEmail(email: string): Promise<(AuthUserRecord & { passwordHash: string | null }) | null>;
   findUserById(userId: string): Promise<AuthUserRecord | null>;
@@ -126,6 +169,7 @@ export interface AuthRepository {
   }): Promise<string[]>;
 
   recordAuditEvent(event: AuditEventInput): Promise<void>;
+  exportUserData(userId: string, now: Date): Promise<UserDataExport | null>;
 }
 
 export interface RateLimitResult {

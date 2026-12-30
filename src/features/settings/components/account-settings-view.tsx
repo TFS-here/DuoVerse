@@ -7,8 +7,9 @@ import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
 import { PasswordField, TextField } from "@/components/shared/text-field";
 import { Button } from "@/components/ui/button";
-import { changePasswordWithApi } from "@/lib/api/auth";
+import { changePasswordWithApi, exportMyDataWithApi } from "@/lib/api/auth";
 import { DuoVerseApiError } from "@/lib/api/client";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { useLogout } from "@/features/auth/hooks/use-logout";
 import { SettingsShell } from "@/features/settings/components/settings-shell";
 import { isMockMode } from "@/lib/env";
@@ -31,8 +32,10 @@ export function AccountSettingsView() {
   const cancelMockDeletion = useSettingsStore((s) => s.cancelMockDeletion);
 
   const pushToast = useToastStore((s) => s.push);
+  const authQuery = useAuthSession();
   const { logout, logoutAll, isLoggingOut } = useLogout();
   const [changingPassword, setChangingPassword] = useState(false);
+  const [exportingData, setExportingData] = useState(false);
 
   // Change email mock state
   const [newEmail, setNewEmail] = useState(email);
@@ -126,6 +129,34 @@ export function AccountSettingsView() {
       );
     } finally {
       setChangingPassword(false);
+    }
+  };
+
+  const handleLiveExport = async () => {
+    if (exportingData) return;
+    setExportingData(true);
+    try {
+      const payload = await exportMyDataWithApi();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const uid = authQuery.data?.user?.uid ?? "account";
+      a.href = url;
+      a.download = `duoverse-data-${uid.toLowerCase()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      pushToast("Downloaded your account data snapshot (JSON)", "success");
+    } catch (err) {
+      pushToast(
+        err instanceof DuoVerseApiError
+          ? err.message
+          : "Couldn't export your data right now. Try again later.",
+        "error",
+      );
+    } finally {
+      setExportingData(false);
     }
   };
 
@@ -448,10 +479,34 @@ export function AccountSettingsView() {
       />
       </>
       ) : (
-        <section className="rounded-[var(--radius-lg)] border border-border-subtle bg-bg-surface p-5 text-sm text-text-muted sm:p-6">
-          Email address changes, downloadable data exports, and self-service account deletion will
-          be enabled after Closed Beta.
-        </section>
+        <>
+          <section
+            aria-labelledby="account-export-live-heading"
+            className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-lg)] bg-bg-surface p-5 sm:p-6"
+          >
+            <div className="max-w-[54ch]">
+              <SectionHeader id="account-export-live-heading" title="Download my data" />
+              <p className="text-sm leading-6 text-text-secondary">
+                Download a JSON snapshot of your profile, privacy settings, friends, blocks, recent
+                matches, and reports you submitted. Passwords and internal moderation notes are
+                never included.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              loading={exportingData}
+              onClick={() => void handleLiveExport()}
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Download JSON
+            </Button>
+          </section>
+
+          <section className="rounded-[var(--radius-lg)] border border-border-subtle bg-bg-surface p-5 text-sm text-text-muted sm:p-6">
+            Email address changes and self-service 14-day account deletion will be enabled after
+            Closed Beta.
+          </section>
+        </>
       )}
     </SettingsShell>
   );

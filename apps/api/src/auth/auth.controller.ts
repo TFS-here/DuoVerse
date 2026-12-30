@@ -209,6 +209,12 @@ export class AuthController {
     return this.authService.saveOnboardingNickname(req.auth!, dto.nickname, extractMeta(req));
   }
 
+  @Post("me/export")
+  @HttpCode(HttpStatus.OK)
+  exportMyData(@Req() req: AuthenticatedRequest) {
+    return this.authService.exportMyData(req.auth!, extractMeta(req));
+  }
+
   @Post("verify-email/resend")
   @HttpCode(HttpStatus.ACCEPTED)
   resendVerification(@Req() req: AuthenticatedRequest) {

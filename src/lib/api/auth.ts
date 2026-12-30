@@ -152,3 +152,10 @@ export async function saveOnboardingNicknameWithApi(
     responseSchema: AuthSessionResponseSchema,
   });
 }
+
+export async function exportMyDataWithApi(): Promise<Record<string, unknown>> {
+  return apiRequest<Record<string, unknown>>("/api/v1/auth/me/export", {
+    method: "POST",
+    body: {},
+  });
+}
