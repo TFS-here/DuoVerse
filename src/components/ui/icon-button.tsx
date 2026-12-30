@@ -22,14 +22,14 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
         aria-label={label}
         className={cn(
           "relative inline-grid h-[var(--control-md)] w-[var(--control-md)] shrink-0 place-items-center rounded-[var(--radius-md)]",
-          "transition-[background-color,color,transform] duration-[var(--dur-fast)] ease-[var(--ease-standard)]",
-          "active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40",
+          "transition-[background-color,color,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+          "active:scale-[0.94] disabled:pointer-events-none disabled:opacity-40",
           variant === "ghost" && "text-text-secondary hover:bg-bg-raised hover:text-text-primary",
           variant === "filled" &&
-            "bg-bg-raised text-text-secondary hover:bg-border-subtle hover:text-text-primary",
+            "border border-border-subtle bg-bg-raised text-text-secondary hover:border-border-strong hover:text-text-primary",
           variant === "on" && "bg-warning text-text-on-accent hover:opacity-90",
           variant === "leave" &&
-            "bg-bg-raised text-danger hover:bg-border-subtle hover:text-danger",
+            "border border-border-subtle bg-bg-raised text-danger hover:bg-bg-overlay",
           className,
         )}
         {...props}
@@ -38,7 +38,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
         {formattedBadge !== undefined && badge !== undefined && badge > 0 && (
           <span
             aria-hidden="true"
-            className="absolute right-[2px] top-[4px] min-w-[18px] rounded-[9px] bg-primary px-1 text-center text-[12px] font-bold leading-[18px] text-text-on-accent"
+            className="dv-mono absolute right-[3px] top-[5px] min-w-[17px] rounded-full bg-primary px-1 text-center text-[11px] font-semibold leading-[17px] text-text-on-accent"
           >
             {formattedBadge}
           </span>

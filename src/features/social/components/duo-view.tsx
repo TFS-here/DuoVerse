@@ -214,7 +214,7 @@ export function DuoView() {
         <div className="space-y-6">
           <section
             aria-labelledby="duo-partner-heading"
-            className="rounded-[var(--radius-xl)] border border-duo bg-bg-surface p-5 sm:p-6"
+            className="dv-surface dv-enter rounded-[var(--radius-xl)] border-[rgb(238_138_142_/_0.32)] p-5 sm:p-6"
           >
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-4">
@@ -240,14 +240,14 @@ export function DuoView() {
                     >
                       {myNickname} &amp; {activeDuoProfile.nickname}
                     </h2>
-                    <span className="rounded-full bg-duo px-2.5 py-0.5 text-xs font-bold leading-4 text-text-on-accent">
+                    <span className="rounded-full border border-[rgb(238_138_142_/_0.35)] bg-[rgb(238_138_142_/_0.12)] px-2.5 py-0.5 text-xs font-medium leading-4 text-duo">
                       Duo
                     </span>
                   </div>
-                  <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-text-secondary">
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-secondary">
                     <span>{activeDuoProfile.note}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="dv-mono whitespace-nowrap text-xs text-text-muted">
+                    <span aria-hidden="true" className="text-text-muted">·</span>
+                    <span className="dv-ticket whitespace-nowrap rounded-[var(--radius-sm)] px-2 py-0.5 text-[11px] text-text-secondary">
                       {activeDuoProfile.uid}
                     </span>
                   </p>
@@ -320,21 +320,21 @@ export function DuoView() {
             </div>
 
             <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-[var(--radius-lg)] bg-bg-raised p-4">
+              <div className="dv-surface-raised rounded-[var(--radius-lg)] p-4">
                 <div className="flex items-center gap-2 text-xs font-semibold text-duo">
                   <Flame className="h-4 w-4" aria-hidden="true" />
                   <span>Day streak</span>
                 </div>
-                <p className="dv-mono mt-1.5 text-2xl font-bold text-text-primary">
+                <p className="dv-mono mt-1.5 text-2xl font-semibold tracking-[-0.01em] text-text-primary">
                   {displayStreakDays} {displayStreakDays === 1 ? "day" : "days"}
                 </p>
                 <p className="mt-1 text-xs leading-4 text-text-muted">
-                  Play 1 match together each UTC day to keep it going.
+                  Play 1 match each UTC day to keep it active.
                 </p>
               </div>
 
-              <div className="rounded-[var(--radius-lg)] bg-bg-raised p-4">
-                <div className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
+              <div className="dv-surface-raised rounded-[var(--radius-lg)] p-4">
+                <div className="flex items-center gap-2 text-xs font-medium text-text-secondary">
                   <Swords className="h-4 w-4 text-info" aria-hidden="true" />
                   <span>Matches together</span>
                 </div>
@@ -346,8 +346,8 @@ export function DuoView() {
                 </p>
               </div>
 
-              <div className="rounded-[var(--radius-lg)] bg-bg-raised p-4">
-                <div className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
+              <div className="dv-surface-raised rounded-[var(--radius-lg)] p-4">
+                <div className="flex items-center gap-2 text-xs font-medium text-text-secondary">
                   <HeartHandshake className="h-4 w-4 text-duo" aria-hidden="true" />
                   <span>Head-to-head</span>
                 </div>
@@ -363,7 +363,7 @@ export function DuoView() {
 
           <section
             aria-labelledby="duo-breakdown-heading"
-            className="rounded-[var(--radius-lg)] bg-bg-surface p-5"
+            className="dv-surface rounded-[var(--radius-lg)] p-5"
           >
             <SectionHeader
               id="duo-breakdown-heading"

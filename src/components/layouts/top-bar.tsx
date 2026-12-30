@@ -83,11 +83,13 @@ export function TopBar({
   });
 
   return (
-    <header className="fixed inset-x-0 left-[var(--rail)] top-[var(--banner-offset)] z-[var(--z-sticky)] flex h-[var(--topbar)] items-center gap-3 border-b border-border-subtle bg-bg-base px-4 sm:px-6">
-      <h1 className="truncate text-[22px] font-bold leading-7 text-text-primary">{title}</h1>
+    <header className="fixed inset-x-0 left-[var(--rail)] top-[var(--banner-offset)] z-[var(--z-sticky)] flex h-[var(--topbar)] items-center gap-3 border-b border-border-subtle bg-bg-base/88 px-4 backdrop-blur-md sm:px-6">
+      <h1 className="truncate text-[19px] font-semibold leading-6 tracking-[-0.01em] text-text-primary sm:text-[20px]">
+        {title}
+      </h1>
 
-      <label className="ml-auto hidden h-11 w-[min(320px,34vw)] items-center gap-2 rounded-[var(--radius-md)] border border-border-strong bg-bg-raised px-3 text-text-muted focus-within:outline-[length:2px] focus-within:outline-[var(--info)] focus-within:outline-offset-2 sm:flex">
-        <Search className="h-5 w-5 shrink-0" aria-hidden="true" />
+      <label className="ml-auto hidden h-10 w-[min(300px,32vw)] items-center gap-2 rounded-[var(--radius-md)] border border-border-subtle bg-bg-surface px-3 text-text-muted transition-[border-color,background-color] duration-[var(--dur-fast)] ease-[var(--ease-out)] focus-within:border-border-strong focus-within:bg-bg-raised sm:flex">
+        <Search className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
         <input
           ref={searchInputRef}
           id="player-search"
@@ -105,7 +107,7 @@ export function TopBar({
           }}
           className="min-w-0 flex-1 bg-transparent text-base text-text-primary placeholder:text-text-muted focus:outline-none"
         />
-        <kbd className="dv-mono rounded-[4px] border border-border-subtle px-1.5 text-xs font-semibold leading-4">
+        <kbd className="dv-mono rounded-[4px] border border-border-subtle bg-bg-overlay px-1.5 text-[11px] font-medium leading-4 text-text-secondary">
           /
         </kbd>
       </label>

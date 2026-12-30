@@ -30,7 +30,8 @@ export function DailyQuestsCard({ quests }: DailyQuestsCardProps) {
   return (
     <section
       aria-labelledby="daily-quests-heading"
-      className="rounded-[var(--radius-lg)] bg-bg-surface p-4 [grid-area:quests] sm:p-5"
+      className="dv-surface dv-enter rounded-[var(--radius-lg)] p-4 [grid-area:quests] sm:p-5"
+      style={{ ["--enter-delay" as string]: "50ms" }}
     >
       <SectionHeader
         id="daily-quests-heading"
@@ -66,7 +67,7 @@ export function DailyQuestsCard({ quests }: DailyQuestsCardProps) {
             </span>
 
             <div className="min-w-0">
-              <b className="block text-sm font-bold leading-5 text-text-primary">{quest.title}</b>
+              <b className="block text-sm font-semibold leading-5 text-text-primary">{quest.title}</b>
 
               <div
                 className="mt-2 h-2 overflow-hidden rounded-[8px] bg-bg-raised"
@@ -77,8 +78,8 @@ export function DailyQuestsCard({ quests }: DailyQuestsCardProps) {
                 aria-valuemax={quest.target}
               >
                 <div
-                  className="h-full rounded-[8px] bg-primary transition-[width] duration-[var(--dur-slow)] ease-[var(--ease-standard)]"
-                  style={{ width: `${percent}%` }}
+                  className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-[var(--dur-slow)] ease-[var(--ease-out)]"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, percent / 100))})` }}
                 />
               </div>
 

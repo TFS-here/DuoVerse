@@ -25,9 +25,9 @@ interface FourInARowBoardProps {
 }
 
 /**
- * Accessible 7×6 Four in a Row board.
- * - Each whole column is a single keyboard & touch target (>=41px even at 320px).
- * - Non-color distinction: P1 = solid cyan disc; P2 = ringed amber disc.
+ * Accessible machined-slate 7×6 Four in a Row rack with weighted disc drops.
+ * - Each whole column is a single keyboard & touch target.
+ * - Non-color distinction: P1 = solid teal-ceramic disc; P2 = ringed brass-amber disc.
  */
 export function FourInARowBoard({
   board,
@@ -65,7 +65,7 @@ export function FourInARowBoard({
     <div
       role="group"
       aria-label="Four in a Row board"
-      className="mx-auto w-full max-w-[min(100vw-32px,468px)] rounded-[var(--radius-xl)] bg-bg-surface p-2 sm:p-3"
+      className="dv-surface mx-auto w-full max-w-[min(100vw-32px,472px)] rounded-[var(--radius-xl)] p-2.5 shadow-[0_18px_44px_rgb(0_0_0_/_0.42),var(--surface-highlight)] sm:p-3.5"
     >
       <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
         {Array.from({ length: COLS }, (_, col) => {
@@ -87,18 +87,17 @@ export function FourInARowBoard({
                 if (isInteractive) onSelectColumn(col);
               }}
               className={cn(
-                "group flex flex-col gap-1 rounded-[var(--radius-md)] p-1 transition-colors duration-[var(--dur-fast)] sm:gap-1.5 sm:p-1.5",
+                "group flex flex-col gap-1 rounded-[var(--radius-md)] p-1 transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] sm:gap-1.5 sm:p-1.5",
                 "focus-visible:outline-[length:2px] focus-visible:outline-[var(--info)] focus-visible:outline-offset-2",
                 isInteractive
-                  ? "hover:bg-bg-raised active:scale-[0.99]"
+                  ? "hover:bg-[rgb(244_242_236_/_0.04)] active:scale-[0.98]"
                   : "cursor-default",
               )}
             >
-              {/* Small column indicator dot showing active player on hover/focus */}
               <span
                 aria-hidden="true"
                 className={cn(
-                  "mx-auto mb-0.5 h-1.5 w-1.5 rounded-full transition-opacity",
+                  "mx-auto mb-0.5 h-2 w-2 rounded-full transition-opacity duration-[var(--dur-fast)]",
                   isInteractive
                     ? "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
                     : "opacity-0",
@@ -117,24 +116,23 @@ export function FourInARowBoard({
                     key={row}
                     aria-hidden="true"
                     className={cn(
-                      "grid aspect-square w-full place-items-center rounded-full border",
+                      "grid aspect-square w-full place-items-center rounded-full border shadow-[inset_0_2px_5px_rgb(0_0_0_/_0.55)]",
                       isWinningCell
                         ? "shadow-brand-glow border-live bg-bg-overlay"
-                        : "border-border-subtle bg-bg-base",
+                        : "border-[rgb(244_242_236_/_0.06)] bg-bg-base",
                     )}
                   >
                     {val !== null && (
                       <motion.span
-                        initial={isLastMove ? { y: -28, opacity: 0.7 } : false}
+                        initial={isLastMove ? { y: -88, opacity: 0.9 } : false}
                         animate={{ y: 0, opacity: 1 }}
-                        transition={{ duration: 0.24 }}
-                        className="relative grid h-[82%] w-[82%] place-items-center rounded-full"
+                        transition={{ type: "spring", duration: 0.36, bounce: 0.22 }}
+                        className="relative grid h-[82%] w-[82%] place-items-center rounded-full shadow-[inset_0_2px_0_rgb(255_255_255_/_0.32),0_2px_4px_rgb(0_0_0_/_0.4)]"
                         style={{
                           backgroundColor:
                             val === 1 ? ART_TOKENS.player1 : ART_TOKENS.player2,
                         }}
                       >
-                        {/* Non-color ring cue for Player 2 disc */}
                         {val === 2 && (
                           <span
                             className="h-[46%] w-[46%] rounded-full"
@@ -149,7 +147,7 @@ export function FourInARowBoard({
 
               <span
                 aria-hidden="true"
-                className="dv-mono mt-0.5 text-center text-[11px] font-semibold text-text-muted"
+                className="dv-mono mt-0.5 text-center text-[11px] font-medium text-text-muted"
               >
                 {col + 1}
               </span>

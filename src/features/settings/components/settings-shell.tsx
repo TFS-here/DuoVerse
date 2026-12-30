@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { motion } from "framer-motion";
 import {
   Accessibility,
   Ban,
@@ -30,8 +31,7 @@ interface SettingsShellProps {
 }
 
 /**
- * Shared layout wrapper for all 7 Release 1 Settings sections.
- * Desktop uses a left category rail; mobile uses a scrollable >=44px tab strip.
+ * Shared layout wrapper for all 7 Settings sections with sliding active pill.
  */
 export function SettingsShell({ children }: SettingsShellProps) {
   const pathname = usePathname();
@@ -41,7 +41,7 @@ export function SettingsShell({ children }: SettingsShellProps) {
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
         <nav
           aria-label="Settings sections"
-          className="flex gap-1.5 overflow-x-auto rounded-[var(--radius-lg)] bg-bg-surface p-1.5 lg:sticky lg:top-[calc(var(--topbar)+var(--banner-offset)+24px)] lg:w-[228px] lg:shrink-0 lg:flex-col lg:gap-1 lg:overflow-visible lg:p-2"
+          className="flex gap-1 overflow-x-auto rounded-[var(--radius-lg)] border border-border-subtle bg-bg-surface p-1.5 shadow-[var(--surface-highlight)] lg:sticky lg:top-[calc(var(--topbar)+var(--banner-offset)+24px)] lg:w-[228px] lg:shrink-0 lg:flex-col lg:gap-1 lg:overflow-visible lg:p-2"
         >
           {SETTINGS_NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const active = pathname === href;
@@ -51,14 +51,25 @@ export function SettingsShell({ children }: SettingsShellProps) {
                 href={href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "inline-flex min-h-[44px] shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[var(--radius-md)] px-3.5 text-sm font-semibold transition-colors duration-[var(--dur-fast)] motion-reduce:transition-none",
+                  "relative inline-flex min-h-[40px] shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[var(--radius-sm)] px-3.5 text-sm font-medium transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)]",
                   active
-                    ? "bg-primary text-text-on-accent"
-                    : "text-text-secondary hover:bg-bg-raised hover:text-text-primary",
+                    ? "text-text-primary"
+                    : "text-text-secondary hover:bg-[rgb(244_242_236_/_0.04)] hover:text-text-primary",
                 )}
               >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="settings-nav-pill"
+                    aria-hidden="true"
+                    transition={{ type: "spring", duration: 0.32, bounce: 0.1 }}
+                    className="absolute inset-0 rounded-[var(--radius-sm)] border border-border-subtle bg-bg-raised shadow-[var(--surface-highlight)]"
+                  />
+                )}
+                <Icon
+                  className={cn("relative z-[1] h-4 w-4 shrink-0", active && "text-primary")}
+                  aria-hidden="true"
+                />
+                <span className="relative z-[1]">{label}</span>
               </Link>
             );
           })}

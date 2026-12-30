@@ -7,7 +7,6 @@ import {
   Crown,
   Diamond,
   Heart,
-  HelpCircle,
   Moon,
   Star,
   Sun,
@@ -34,6 +33,8 @@ const FACE_ICONS: Readonly<Record<MemoryFaceId, typeof Star>> = {
   crown: Crown,
 };
 
+const FLIP_EASE = [0.23, 1, 0.32, 1] as const;
+
 interface MemoryMatchBoardProps {
   /** Strictly uses the Stage 7 public card contract (`face: null` while hidden). */
   cards: readonly PublicMemoryCard[];
@@ -44,10 +45,9 @@ interface MemoryMatchBoardProps {
 }
 
 /**
- * Accessible 4×4 Memory Match card grid.
+ * Accessible 4×4 Memory Match card deck with tactile matte-slate backs & ivory faces.
  * - Hidden cards never leak `face` into DOM or `aria-label`.
- * - Revealed/matched faces show distinct icon + word label (never color alone).
- * - Matched cards add non-color `1`/`2` corner badge + cyan/amber border.
+ * - Matched cards show crisp X/O corner badge + teal/brass border.
  */
 export function MemoryMatchBoard({
   cards,
@@ -86,7 +86,8 @@ export function MemoryMatchBoard({
     <div
       role="grid"
       aria-label="Memory Match board"
-      className="mx-auto grid w-full max-w-[min(100vw-32px,420px)] grid-cols-4 gap-2.5 rounded-[var(--radius-xl)] bg-bg-surface p-3 sm:gap-3 sm:p-4"
+      style={{ perspective: "900px" }}
+      className="dv-surface mx-auto grid w-full max-w-[min(100vw-32px,428px)] grid-cols-4 gap-2.5 rounded-[var(--radius-xl)] p-3.5 shadow-[0_18px_44px_rgb(0_0_0_/_0.42),var(--surface-highlight)] sm:gap-3 sm:p-4"
     >
       {Array.from({ length: MEMORY_CARD_COUNT }, (_, index) => {
         const card = cards[index] ?? { face: null, matchedBy: null };
@@ -113,25 +114,25 @@ export function MemoryMatchBoard({
               if (isInteractive) onFlipCard(index);
             }}
             className={cn(
-              "relative grid aspect-square w-full place-items-center overflow-hidden rounded-[var(--radius-lg)] border transition-[background-color,border-color,transform] duration-[var(--dur-fast)]",
+              "group relative grid aspect-square w-full place-items-center overflow-hidden rounded-[var(--radius-lg)] border transition-[background-color,border-color,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
               "focus-visible:outline-[length:2px] focus-visible:outline-[var(--info)] focus-visible:outline-offset-2",
               isMatched
                 ? card.matchedBy === 1
                   ? "border-player-1 bg-bg-overlay"
                   : "border-player-2 bg-bg-overlay"
                 : isRevealed
-                  ? "border-primary bg-text-primary text-text-on-accent"
+                  ? "border-[rgb(255_255_255_/_0.5)] bg-text-primary text-text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255_/_0.8)]"
                   : isInteractive
-                    ? "border-border-subtle bg-bg-raised hover:border-primary hover:bg-bg-overlay active:scale-[0.97]"
+                    ? "border-[rgb(240_164_77_/_0.2)] bg-bg-raised shadow-[var(--surface-highlight)] hover:border-primary/60 hover:bg-bg-overlay active:scale-[0.96]"
                     : "border-border-subtle bg-bg-raised opacity-80",
             )}
           >
             {isRevealed && card.face && FaceIcon ? (
               <motion.span
                 key={`face-${card.face}`}
-                initial={{ opacity: 0, scale: 0.86 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.2 }}
+                initial={{ opacity: 0, rotateY: -65, scale: 0.94 }}
+                animate={{ opacity: 1, rotateY: 0, scale: 1 }}
+                transition={{ duration: 0.24, ease: FLIP_EASE }}
                 className="flex flex-col items-center justify-center gap-1"
               >
                 <FaceIcon
@@ -143,12 +144,12 @@ export function MemoryMatchBoard({
                         : "text-player-2"
                       : "text-text-on-accent",
                   )}
-                  strokeWidth={2.2}
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
                 <span
                   className={cn(
-                    "text-[11px] font-bold leading-none",
+                    "text-[11px] font-semibold leading-none",
                     isMatched ? "text-text-primary" : "text-text-on-accent",
                   )}
                 >
@@ -156,17 +157,22 @@ export function MemoryMatchBoard({
                 </span>
               </motion.span>
             ) : (
-              <HelpCircle
-                className="h-6 w-6 text-primary/70 sm:h-7 sm:w-7"
+              <span
                 aria-hidden="true"
-              />
+                className="grid h-[76%] w-[76%] place-items-center rounded-[10px] border border-[rgb(240_164_77_/_0.24)] transition-colors duration-[var(--dur-fast)] group-hover:border-[rgb(240_164_77_/_0.45)]"
+              >
+                <svg viewBox="0 0 32 32" className="h-5 w-5 opacity-55">
+                  <circle cx="12" cy="16" r="6" fill="none" stroke="var(--player-1)" strokeWidth="2.2" />
+                  <circle cx="20" cy="16" r="6" fill="none" stroke="var(--player-2)" strokeWidth="2.2" />
+                </svg>
+              </span>
             )}
 
             {isMatched && card.matchedBy !== null && (
               <span
                 aria-hidden="true"
                 className={cn(
-                  "absolute right-1.5 top-1.5 grid h-4 w-4 place-items-center rounded-full text-[10px] font-bold leading-none text-text-on-accent",
+                  "dv-mono absolute right-1.5 top-1.5 grid h-4 w-4 place-items-center rounded-full text-[10px] font-bold leading-none text-text-on-accent",
                   card.matchedBy === 1 ? "bg-player-1" : "bg-player-2",
                 )}
               >

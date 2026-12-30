@@ -4,7 +4,7 @@ interface LogoProps {
   size?: number;
 }
 
-/** Placeholder interlocking-rings DuoVerse logo matching the Home HTML prototype. */
+/** Flat interlocking teal-ceramic and brushed-brass rings representing two players. */
 export function Logo({ size = 32 }: LogoProps) {
   return (
     <svg
@@ -17,23 +17,23 @@ export function Logo({ size = 32 }: LogoProps) {
       <circle
         cx="12"
         cy="16"
-        r="9"
+        r="8.5"
         fill="none"
-        stroke={ART_TOKENS.primary}
-        strokeWidth="4"
+        stroke={ART_TOKENS.player1}
+        strokeWidth="3.5"
       />
       <circle
         cx="20"
         cy="16"
-        r="9"
+        r="8.5"
         fill="none"
-        stroke={ART_TOKENS.duo}
-        strokeWidth="4"
+        stroke={ART_TOKENS.player2}
+        strokeWidth="3.5"
       />
       <path
-        d="M16 8.6a9 9 0 0 1 4.6 4.4"
-        stroke={ART_TOKENS.primary}
-        strokeWidth="4"
+        d="M16 9a8.5 8.5 0 0 1 4.2 3.9"
+        stroke={ART_TOKENS.player1}
+        strokeWidth="3.5"
         fill="none"
       />
     </svg>

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, ViewTransition } from "react";
+import { motion } from "framer-motion";
 import { EmptyState } from "@/components/shared/empty-state";
 import { GameArt } from "@/components/shared/game-art";
 import {
@@ -21,7 +22,7 @@ export function PlayLibraryView() {
       <div
         role="group"
         aria-label="Filter games by category"
-        className="flex flex-wrap gap-2"
+        className="inline-flex flex-wrap gap-1 rounded-[var(--radius-md)] border border-border-subtle bg-bg-surface p-1 shadow-[var(--surface-highlight)]"
       >
         {GAME_CATEGORIES.map((chip) => {
           const active = category === chip.id;
@@ -32,13 +33,19 @@ export function PlayLibraryView() {
               aria-pressed={active}
               onClick={() => setCategory(chip.id)}
               className={cn(
-                "min-h-[44px] rounded-full border px-4 text-sm font-semibold transition-colors",
-                active
-                  ? "border-primary bg-primary text-text-on-accent"
-                  : "border-border-subtle bg-bg-surface text-text-secondary hover:bg-bg-raised hover:text-text-primary",
+                "relative min-h-[38px] rounded-[var(--radius-sm)] px-4 text-sm font-medium transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+                active ? "text-text-on-accent" : "text-text-secondary hover:text-text-primary",
               )}
             >
-              {chip.label}
+              {active && (
+                <motion.span
+                  layoutId="play-category-pill"
+                  aria-hidden="true"
+                  transition={{ type: "spring", duration: 0.3, bounce: 0.12 }}
+                  className="absolute inset-0 rounded-[var(--radius-sm)] bg-[var(--cta-bg)] shadow-[inset_0_1px_0_rgb(255_255_255_/_0.5)]"
+                />
+              )}
+              <span className="relative z-[1]">{chip.label}</span>
             </button>
           );
         })}
@@ -47,44 +54,39 @@ export function PlayLibraryView() {
       {games.length === 0 ? (
         <EmptyState message="No games match this category yet." />
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
           {games.map((game) => {
             const isComingSoon = game.status === "coming_soon";
 
             const cardInner = (
               <>
-                <GameArt
-                  gameId={game.artKey}
-                  className={cn(isComingSoon && "opacity-60")}
-                />
+                {isComingSoon ? (
+                  <GameArt gameId={game.artKey} className="opacity-55" />
+                ) : (
+                  <ViewTransition name={`game-art-${game.id}`} share="dv-vt-morph" default="none">
+                    <GameArt gameId={game.artKey} />
+                  </ViewTransition>
+                )}
                 <div className="p-3 sm:p-4">
-                  <b className="block text-base font-semibold leading-[22px] text-text-primary">
+                  <b className="block text-[15px] font-semibold leading-[22px] text-text-primary">
                     {game.name}
                   </b>
-                  <span className="mt-0.5 block text-xs font-medium leading-4 text-text-muted">
+                  <span className="mt-0.5 block text-xs text-text-muted">
                     {game.playersLabel} · {game.roundLengthLabel}
                   </span>
-                  <div className="mt-2">
+                  <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium">
                     {game.status === "coming_soon" && (
-                      <span className="inline-block rounded-full border border-border-subtle bg-bg-overlay px-2.5 py-0.5 text-xs font-semibold leading-4 text-text-primary">
-                        Coming soon
-                      </span>
+                      <span className="text-text-muted">Coming soon</span>
                     )}
-                    {game.status === "playable" && (
-                      <span className="inline-block rounded-full bg-success px-2.5 py-0.5 text-xs font-bold leading-4 text-text-on-accent">
+                    {(game.status === "playable" || (game.status === "preview_only" && !isMockMode)) && (
+                      <span className="inline-flex items-center gap-1.5 text-success">
+                        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />
                         Playable
                       </span>
                     )}
-                    {game.status === "preview_only" &&
-                      (isMockMode ? (
-                        <span className="inline-block rounded-full border border-border-subtle bg-bg-overlay px-2.5 py-0.5 text-xs font-semibold leading-4 text-text-secondary">
-                          M5 preview
-                        </span>
-                      ) : (
-                        <span className="inline-block rounded-full bg-success px-2.5 py-0.5 text-xs font-bold leading-4 text-text-on-accent">
-                          Playable
-                        </span>
-                      ))}
+                    {game.status === "preview_only" && isMockMode && (
+                      <span className="text-text-secondary">Preview</span>
+                    )}
                   </div>
                 </div>
               </>
@@ -95,7 +97,7 @@ export function PlayLibraryView() {
                 <article
                   key={game.id}
                   aria-label={`${game.name} — Coming soon`}
-                  className="overflow-hidden rounded-[var(--radius-lg)] bg-bg-surface opacity-80"
+                  className="dv-surface overflow-hidden rounded-[var(--radius-lg)] opacity-75"
                 >
                   {cardInner}
                 </article>
@@ -106,7 +108,8 @@ export function PlayLibraryView() {
               <Link
                 key={game.id}
                 href={game.detailRoute}
-                className="block overflow-hidden rounded-[var(--radius-lg)] bg-bg-surface transition-[background-color,transform] duration-[var(--dur-fast)] hover:bg-bg-raised active:scale-[0.98]"
+                transitionTypes={["nav-forward"]}
+                className="dv-surface dv-card-interactive block overflow-hidden rounded-[var(--radius-lg)] active:scale-[0.98]"
               >
                 {cardInner}
               </Link>
