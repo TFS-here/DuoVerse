@@ -20,6 +20,7 @@ import { copyToClipboard } from "@/lib/utils/clipboard";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useOverlayStore } from "@/stores/use-overlay-store";
 import { useToastStore } from "@/stores/use-toast-store";
+import { useVoiceSession } from "@/providers/voice-provider";
 import { useVoiceStore } from "@/stores/use-voice-store";
 import { cn } from "@/lib/utils/cn";
 
@@ -27,12 +28,28 @@ function PartyPanelBody({ onInviteClick }: { onInviteClick: () => void }) {
   const members = useVoiceStore((s) => s.members);
   const muted = useVoiceStore((s) => s.muted);
   const deafened = useVoiceStore((s) => s.deafened);
+  const isMockPreview = useVoiceStore((s) => s.isMockPreview);
+  const connectionState = useVoiceStore((s) => s.connectionState);
 
   return (
     <div className="mt-3 space-y-2">
-      <p className="rounded-[var(--radius-sm)] border border-border-subtle bg-bg-raised px-2.5 py-1.5 text-xs leading-4 text-text-muted">
-        Mock voice preview only — no microphone permission or LiveKit connection is active in M1.
-      </p>
+      {isMockPreview ? (
+        <p className="rounded-[var(--radius-sm)] border border-border-subtle bg-bg-raised px-2.5 py-1.5 text-xs leading-4 text-text-muted">
+          Mock voice preview only — no microphone permission or LiveKit connection is active.
+        </p>
+      ) : (
+        <p className="rounded-[var(--radius-sm)] border border-border-subtle bg-bg-raised px-2.5 py-1.5 text-xs leading-4 text-text-muted">
+          {connectionState === "connecting"
+            ? "Connecting to party voice (starts muted)…"
+            : connectionState === "reconnecting"
+              ? "Reconnecting to party voice…"
+              : connectionState === "unstable"
+                ? "Voice connection is unstable."
+                : connectionState === "mic_denied"
+                  ? "Mic access denied — listening only."
+                  : "Live audio via LiveKit · Audio only, starts muted."}
+        </p>
+      )}
 
       {members.map((member, index) => {
         const isSelf = index === 0;
@@ -90,9 +107,9 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
   const members = useVoiceStore((s) => s.members);
   const muted = useVoiceStore((s) => s.muted);
   const deafened = useVoiceStore((s) => s.deafened);
-  const toggleMute = useVoiceStore((s) => s.toggleMute);
-  const toggleDeafen = useVoiceStore((s) => s.toggleDeafen);
-  const leaveParty = useVoiceStore((s) => s.leaveParty);
+  const isMockPreview = useVoiceStore((s) => s.isMockPreview);
+  const connectionState = useVoiceStore((s) => s.connectionState);
+  const { toggleMute, toggleDeafen, leaveParty } = useVoiceSession();
 
   const activeRoom = useInviteBannerStore((s) => s.activeRoom);
   const popover = useOverlayStore((s) => s.popover);
@@ -134,13 +151,13 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
               <DialogDescription>Manage party voice preview controls.</DialogDescription>
             </DialogHeader>
             <div className="mt-3 flex gap-2">
-              <Button variant={muted ? "primary" : "secondary"} className="flex-1" onClick={toggleMute}>
+              <Button variant={muted ? "primary" : "secondary"} className="flex-1" onClick={() => void toggleMute()}>
                 {muted ? "Unmute" : "Mute"}
               </Button>
               <Button
                 variant={deafened ? "primary" : "secondary"}
                 className="flex-1"
-                onClick={toggleDeafen}
+                onClick={() => void toggleDeafen()}
               >
                 {deafened ? "Undeafen" : "Deafen"}
               </Button>
@@ -158,13 +175,20 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
   }
 
   const peer = members[1]?.player;
-  const partyStatusLabel = deafened
-    ? "Deafened"
-    : muted
-      ? "You are muted"
-      : peer
-        ? `Live with ${peer.nickname}`
-        : "Connected";
+  const partyStatusLabel =
+    connectionState === "connecting"
+      ? "Connecting…"
+      : connectionState === "reconnecting"
+        ? "Reconnecting…"
+        : connectionState === "unstable"
+          ? "Weak connection"
+          : deafened
+            ? "Deafened"
+            : muted
+              ? "You are muted"
+              : peer
+                ? `Live with ${peer.nickname}`
+                : "Connected";
 
   const handleInviteFriend = () => {
     closePopover();
@@ -282,7 +306,7 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
               tooltip={muted ? "Unmute (M)" : "Mute (M)"}
               variant={muted ? "on" : "filled"}
               aria-pressed={muted}
-              onClick={toggleMute}
+              onClick={() => void toggleMute()}
             >
               {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
             </IconButton>
@@ -292,7 +316,7 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
               tooltip={deafened ? "Undeafen" : "Deafen"}
               variant={deafened ? "on" : "filled"}
               aria-pressed={deafened}
-              onClick={toggleDeafen}
+              onClick={() => void toggleDeafen()}
             >
               <Headphones className="h-5 w-5" />
             </IconButton>
@@ -302,9 +326,12 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
               tooltip="Leave party"
               variant="leave"
               onClick={() => {
-                leaveParty();
+                const wasMock = isMockPreview;
+                void leaveParty();
                 closePopover();
-                pushToast("You left the party (mock preview)", "success");
+                if (wasMock) {
+                  pushToast("You left the party (mock preview)", "success");
+                }
               }}
             >
               <LogOut className="h-5 w-5" />

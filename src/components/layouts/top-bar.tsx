@@ -16,6 +16,7 @@ import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
 import { useToastStore } from "@/stores/use-toast-store";
 import { useUiPrefsStore } from "@/stores/use-ui-prefs-store";
+import { useVoiceSession } from "@/providers/voice-provider";
 import { useVoiceStore } from "@/stores/use-voice-store";
 import type { CurrentPlayer, NotificationItem } from "@/types";
 
@@ -45,14 +46,14 @@ export function TopBar({ title, me, notifications, showMobileMic }: TopBarProps)
 
   const inParty = useVoiceStore((s) => s.inParty);
   const muted = useVoiceStore((s) => s.muted);
-  const toggleMute = useVoiceStore((s) => s.toggleMute);
+  const { toggleMute } = useVoiceSession();
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   useGlobalShortcuts({
     enabled: shortcutsEnabled,
     onFocusSearch: () => searchInputRef.current?.focus(),
-    onToggleMute: inParty ? toggleMute : undefined,
+    onToggleMute: inParty ? () => void toggleMute() : undefined,
     onEscape: () => {
       if (popover) closePopover();
     },
@@ -92,7 +93,7 @@ export function TopBar({ title, me, notifications, showMobileMic }: TopBarProps)
             label={muted ? "Unmute microphone" : "Mute microphone"}
             variant={muted ? "on" : "filled"}
             aria-pressed={muted}
-            onClick={toggleMute}
+            onClick={() => void toggleMute()}
             className="sm:hidden"
           >
             {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}

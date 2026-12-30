@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Flame, Gamepad2, HeartHandshake, MessageSquare, Swords, User } from "lucide-react";
+import { Flame, Gamepad2, HeartHandshake, MessageSquare, Mic, MicOff, Swords, User } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { MockNotice } from "@/components/shared/mock-notice";
@@ -13,7 +13,12 @@ import { FriendsSubnav } from "@/features/social/components/friends-subnav";
 import { InviteFriendDialog } from "@/features/social/components/invite-friend-dialog";
 import { useOpenConversationMutation } from "@/features/messaging/hooks/use-messaging-queries";
 import { mapMessagingError } from "@/features/messaging/messaging-logic";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import { useDuoQuery } from "@/features/social/hooks/use-social-queries";
 import { DuoVerseApiError } from "@/lib/api/client";
+import { isMockMode } from "@/lib/env";
+import { useVoiceSession } from "@/providers/voice-provider";
+import { useVoiceStore } from "@/stores/use-voice-store";
 import { GAME_REGISTRY } from "@/games/registry";
 import { ROUTES } from "@/lib/constants/routes";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
@@ -40,9 +45,17 @@ const MOCK_HEAD_TO_HEAD: MockHeadToHeadRow[] = [
 export function DuoView() {
   const router = useRouter();
   const openConversation = useOpenConversationMutation();
-  const myNickname = useMockAccountStore((s) => s.nickname);
-  const myAvatar = useMockAccountStore((s) => s.avatar);
-  const myUid = useMockAccountStore((s) => s.uid);
+  const authQuery = useAuthSession();
+  const duoQuery = useDuoQuery();
+  const { joinParty, leaveParty } = useVoiceSession();
+  const voiceInParty = useVoiceStore((s) => s.inParty);
+  const voicePartyId = useVoiceStore((s) => s.partyId);
+  const voiceConnectionState = useVoiceStore((s) => s.connectionState);
+  const mockNickname = useMockAccountStore((s) => s.nickname);
+  const mockAvatar = useMockAccountStore((s) => s.avatar);
+  const myUid = isMockMode ? useMockAccountStore.getState().uid : (authQuery.data?.user?.uid ?? "");
+  const myNickname = isMockMode ? mockNickname : (authQuery.data?.user?.nickname ?? "You");
+  const myAvatar = isMockMode ? mockAvatar : (authQuery.data?.user?.avatar ?? mockAvatar);
 
   const directory = useSocialStore((s) => s.directory);
   const relationships = useSocialStore((s) => s.relationships);
@@ -63,13 +76,32 @@ export function DuoView() {
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
 
   const allProfiles = Object.values(directory).filter((p) => !p.blockedMe);
-  const activeDuoProfile = allProfiles.find((p) => relationships[p.uid] === "duo") ?? null;
+  const liveActiveDuo = !isMockMode ? (duoQuery.data?.active ?? null) : null;
+  const activeDuoProfile = isMockMode
+    ? (allProfiles.find((p) => relationships[p.uid] === "duo") ?? null)
+    : liveActiveDuo
+      ? {
+          ...liveActiveDuo.partner,
+          note: liveActiveDuo.partner.presence === "online" ? "Online" : "Duo partner",
+          blockedMe: false,
+        }
+      : null;
+  const activeDuoId = liveActiveDuo?.duoId ?? null;
+  const isInThisDuoVoice =
+    Boolean(activeDuoId) && voiceInParty && voicePartyId === `duo:${activeDuoId}`;
+  const isConnectingThisDuoVoice =
+    isInThisDuoVoice && voiceConnectionState === "connecting";
   const incomingDuo = allProfiles.filter((p) => relationships[p.uid] === "duo_received");
   const outgoingDuo = allProfiles.filter((p) => relationships[p.uid] === "duo_sent");
 
   const showActiveDuo = Boolean(activeDuoProfile) && !previewEmpty;
 
-  const totals = MOCK_HEAD_TO_HEAD.reduce(
+  const headToHeadRows: MockHeadToHeadRow[] = liveActiveDuo
+    ? liveActiveDuo.headToHead
+    : MOCK_HEAD_TO_HEAD;
+  const displayStreakDays = liveActiveDuo ? liveActiveDuo.streakDays : duoStreakDays;
+
+  const totals = headToHeadRows.reduce(
     (acc, row) => ({
       matches: acc.matches + row.myWins + row.draws + row.partnerWins,
       myWins: acc.myWins + row.myWins,
@@ -109,7 +141,9 @@ export function DuoView() {
         )}
       </div>
 
-      <MockNotice message="Mock Duo preview — streak counts, head-to-head stats, and the 24-hour cooldown after ending a Duo are simulated locally. In production, the backend enforces mutual Duo exclusivity and daily UTC streak rules." />
+      {isMockMode && (
+        <MockNotice message="Mock Duo preview — streak counts, head-to-head stats, and the 24-hour cooldown after ending a Duo are simulated locally. In production, the backend enforces mutual Duo exclusivity and daily UTC streak rules." />
+      )}
 
       {showActiveDuo && activeDuoProfile ? (
         <div className="space-y-6">
@@ -161,6 +195,35 @@ export function DuoView() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {!isMockMode && activeDuoId && (
+                  <Button
+                    variant={isInThisDuoVoice ? "secondary" : "primary"}
+                    loading={isConnectingThisDuoVoice}
+                    onClick={() => {
+                      if (isInThisDuoVoice) {
+                        void leaveParty();
+                      } else {
+                        void joinParty({
+                          partyId: `duo:${activeDuoId}`,
+                          roomType: "duo",
+                          peerFallback: liveActiveDuo?.partner ?? null,
+                        });
+                      }
+                    }}
+                  >
+                    {isInThisDuoVoice ? (
+                      <>
+                        <MicOff className="h-4 w-4" aria-hidden="true" />
+                        Leave voice
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="h-4 w-4" aria-hidden="true" />
+                        Join voice
+                      </>
+                    )}
+                  </Button>
+                )}
                 <Button
                   className="bg-duo text-text-on-accent hover:opacity-90"
                   onClick={() => setInviteOpen(true)}
@@ -203,7 +266,7 @@ export function DuoView() {
                   <span>Day streak</span>
                 </div>
                 <p className="dv-mono mt-1.5 text-2xl font-bold text-text-primary">
-                  {duoStreakDays} {duoStreakDays === 1 ? "day" : "days"}
+                  {displayStreakDays} {displayStreakDays === 1 ? "day" : "days"}
                 </p>
                 <p className="mt-1 text-xs leading-4 text-text-muted">
                   Play 1 match together each UTC day to keep it going.
@@ -243,9 +306,12 @@ export function DuoView() {
             aria-labelledby="duo-breakdown-heading"
             className="rounded-[var(--radius-lg)] bg-bg-surface p-5"
           >
-            <SectionHeader id="duo-breakdown-heading" title="By game (sample)" />
+            <SectionHeader
+              id="duo-breakdown-heading"
+              title={liveActiveDuo ? "By game" : "By game (sample)"}
+            />
             <div className="divide-y divide-border-subtle">
-              {MOCK_HEAD_TO_HEAD.map((row) => {
+              {headToHeadRows.map((row) => {
                 const game = GAME_REGISTRY[row.gameId];
                 const total = row.myWins + row.draws + row.partnerWins;
                 return (
