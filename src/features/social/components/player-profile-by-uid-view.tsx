@@ -11,20 +11,33 @@ import { ReportDialog } from "@/components/shared/report-dialog";
 import { SectionHeader } from "@/components/shared/section-header";
 import { StatusView } from "@/components/shared/status-view";
 import { Button } from "@/components/ui/button";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { canViewProfileBioAndStats } from "@/features/social/relationship";
 import { InviteFriendDialog } from "@/features/social/components/invite-friend-dialog";
 import { useOpenConversationMutation } from "@/features/messaging/hooks/use-messaging-queries";
 import { mapMessagingError } from "@/features/messaging/messaging-logic";
+import {
+  useBlockPlayerMutation,
+  useDuoQuery,
+  useEndDuoMutation,
+  usePlayerProfileQuery,
+  useSendDuoRequestMutation,
+  useSendFriendRequestMutation,
+  useSubmitReportMutation,
+  useUnblockPlayerMutation,
+  useUnfriendMutation,
+} from "@/features/social/hooks/use-social-queries";
 import { DuoVerseApiError } from "@/lib/api/client";
 import { GAME_REGISTRY } from "@/games/registry";
 import { ROUTES } from "@/lib/constants/routes";
+import { isMockMode } from "@/lib/env";
 import { generatePreviewRoomCode } from "@/lib/utils/room-code";
 import { useInviteBannerStore } from "@/stores/use-invite-banner-store";
 import { useMockAccountStore } from "@/stores/use-mock-account-store";
 import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useSocialStore } from "@/stores/use-social-store";
 import { useToastStore } from "@/stores/use-toast-store";
-import type { GameId, PlayerCard } from "@/types";
+import type { GameId, PlayerCard, Relationship } from "@/types";
 
 interface PlayerProfileByUidViewProps {
   uid: string;
@@ -34,7 +47,21 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
   const router = useRouter();
   const openConversation = useOpenConversationMutation();
   const normalizedUid = decodeURIComponent(uid).toUpperCase();
-  const selfUid = useMockAccountStore((s) => s.uid);
+  const authQuery = useAuthSession();
+  const isAuthedLive = !isMockMode && Boolean(authQuery.data?.user);
+
+  const mockSelfUid = useMockAccountStore((s) => s.uid);
+  const selfUid = isMockMode ? mockSelfUid : (authQuery.data?.user?.uid ?? "");
+
+  const liveProfileQuery = usePlayerProfileQuery(normalizedUid, isAuthedLive);
+  const liveDuoQuery = useDuoQuery(isAuthedLive);
+  const sendFriendReqMut = useSendFriendRequestMutation();
+  const unfriendMut = useUnfriendMutation();
+  const sendDuoReqMut = useSendDuoRequestMutation();
+  const endDuoMut = useEndDuoMutation();
+  const blockMut = useBlockPlayerMutation();
+  const unblockMut = useUnblockPlayerMutation();
+  const submitReportMut = useSubmitReportMutation();
 
   const directory = useSocialStore((s) => s.directory);
   const relationships = useSocialStore((s) => s.relationships);
@@ -63,7 +90,19 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
   const [confirmEndDuo, setConfirmEndDuo] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
 
-  if (normalizedUid === selfUid.toUpperCase()) {
+  if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
+    return (
+      <StatusView
+        headingLevel="h2"
+        title="Sign in to view profiles"
+        description="Log in to view players, send requests, and start a Duo."
+        actionHref={ROUTES.login}
+        actionLabel="Log in"
+      />
+    );
+  }
+
+  if (selfUid && normalizedUid === selfUid.toUpperCase()) {
     return (
       <StatusView
         headingLevel="h2"
@@ -75,10 +114,14 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
     );
   }
 
-  const profile = directory[normalizedUid];
+  if (!isMockMode && liveProfileQuery.isLoading) {
+    return <div className="mx-auto max-w-[900px] dv-skeleton h-64 rounded-[var(--radius-xl)]" aria-busy="true" />;
+  }
 
-  // Stage 2 privacy rule: if player does not exist OR they blocked you, show "Player not found".
-  if (!profile || profile.blockedMe) {
+  const mockProfile = isMockMode ? directory[normalizedUid] : null;
+  const liveProfile = !isMockMode ? liveProfileQuery.data : null;
+
+  if (isMockMode ? (!mockProfile || mockProfile.blockedMe) : (!liveProfile || liveProfileQuery.isError)) {
     return (
       <StatusView
         headingLevel="h2"
@@ -91,9 +134,35 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
     );
   }
 
-  const relationship = relationships[profile.uid] ?? "none";
-  const showBioAndStats = canViewProfileBioAndStats(relationship);
-  const selfHasDuo = hasActiveDuo();
+  const profile = isMockMode
+    ? {
+        uid: mockProfile!.uid,
+        nickname: mockProfile!.nickname,
+        avatar: mockProfile!.avatar,
+        level: mockProfile!.level,
+        presence: mockProfile!.presence,
+        bio: mockProfile!.bio,
+        stats: mockProfile!.stats,
+        hasOtherDuo: mockProfile!.hasOtherDuo,
+      }
+    : {
+        uid: liveProfile!.uid,
+        nickname: liveProfile!.nickname,
+        avatar: liveProfile!.avatar,
+        level: liveProfile!.level,
+        presence: liveProfile!.presence,
+        bio: liveProfile!.bio,
+        stats: liveProfile!.stats ?? [],
+        hasOtherDuo: liveProfile!.hasOtherDuo,
+      };
+
+  const relationship: Relationship = isMockMode
+    ? (relationships[profile.uid] ?? "none")
+    : liveProfile!.relationship;
+  const showBioAndStats = isMockMode
+    ? canViewProfileBioAndStats(relationship)
+    : liveProfile!.bio !== undefined || (liveProfile!.stats?.length ?? 0) > 0;
+  const selfHasDuo = isMockMode ? hasActiveDuo() : Boolean(liveDuoQuery.data?.active);
   const canAskDuo = relationship === "friend" && !selfHasDuo && !profile.hasOtherDuo;
 
   const handleSendInvite = (friend: PlayerCard, gameId: GameId) => {
@@ -102,7 +171,7 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
     initRoom(code, gameId);
     setInviteOpen(false);
     pushToast(
-      `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code} (mock preview)`,
+      `Invited ${friend.nickname} to ${GAME_REGISTRY[gameId].name} room ${code}${isMockMode ? " (mock preview)" : ""}`,
       "success",
     );
   };
@@ -118,7 +187,9 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
         </Button>
       </div>
 
-      <MockNotice message="Relationship-aware privacy preview — bio and stats are hidden from non-friends, and match history is never shown on other players’ profiles. Real privacy enforcement requires the backend." />
+      {isMockMode && (
+        <MockNotice message="Relationship-aware privacy preview — bio and stats are hidden from non-friends, and match history is never shown on other players’ profiles. Real privacy enforcement requires the backend." />
+      )}
 
       <section className="rounded-[var(--radius-xl)] bg-bg-surface p-6">
         <div className="flex flex-wrap items-center gap-4">
@@ -150,14 +221,26 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
           </div>
         </div>
 
-        {/* Relationship-aware primary actions */}
         <div className="mt-5 flex flex-wrap gap-2">
           {relationship === "blocked" && (
             <Button
               variant="secondary"
-              onClick={() => {
-                const res = unblock(profile.uid);
-                if (res.ok) pushToast(`Unblocked ${profile.nickname} (mock preview)`, "success");
+              loading={unblockMut.isPending}
+              onClick={async () => {
+                if (isMockMode) {
+                  const res = unblock(profile.uid);
+                  if (res.ok) pushToast(`Unblocked ${profile.nickname} (mock preview)`, "success");
+                  return;
+                }
+                try {
+                  await unblockMut.mutateAsync(profile.uid);
+                  pushToast(`Unblocked ${profile.nickname}`, "success");
+                } catch (err) {
+                  pushToast(
+                    err instanceof DuoVerseApiError ? err.message : "Could not unblock player.",
+                    "error",
+                  );
+                }
               }}
             >
               Unblock
@@ -166,16 +249,29 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
 
           {relationship === "none" && (
             <Button
-              onClick={() => {
-                const res = sendFriendReq(profile.uid);
-                if (res.ok) pushToast(`Friend request sent to ${profile.nickname} (mock preview)`, "success");
+              loading={sendFriendReqMut.isPending}
+              onClick={async () => {
+                if (isMockMode) {
+                  const res = sendFriendReq(profile.uid);
+                  if (res.ok) pushToast(`Friend request sent to ${profile.nickname} (mock preview)`, "success");
+                  return;
+                }
+                try {
+                  await sendFriendReqMut.mutateAsync(profile.uid);
+                  pushToast(`Friend request sent to ${profile.nickname}`, "success");
+                } catch (err) {
+                  pushToast(
+                    err instanceof DuoVerseApiError ? err.message : "Could not send request.",
+                    "error",
+                  );
+                }
               }}
             >
               Add friend
             </Button>
           )}
 
-          {relationship === "request_sent" && (
+          {isMockMode && relationship === "request_sent" && (
             <Button
               variant="secondary"
               onClick={() => {
@@ -187,7 +283,13 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
             </Button>
           )}
 
-          {relationship === "request_received" && (
+          {!isMockMode && relationship === "request_sent" && (
+            <Button asChild variant="secondary">
+              <Link href={ROUTES.friendsRequests}>Request sent (Manage)</Link>
+            </Button>
+          )}
+
+          {isMockMode && relationship === "request_received" && (
             <>
               <Button
                 onClick={() => {
@@ -207,6 +309,12 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
                 Decline
               </Button>
             </>
+          )}
+
+          {!isMockMode && relationship === "request_received" && (
+            <Button asChild>
+              <Link href={ROUTES.friendsRequests}>Respond to request</Link>
+            </Button>
           )}
 
           {(relationship === "friend" ||
@@ -242,6 +350,7 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
                 <Button
                   variant="secondary"
                   disabled={!canAskDuo}
+                  loading={sendDuoReqMut.isPending}
                   title={
                     selfHasDuo
                       ? "You already have a Duo"
@@ -249,12 +358,24 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
                         ? "This player already has a Duo"
                         : "Ask to be Duo"
                   }
-                  onClick={() => {
-                    const res = sendDuoReq(profile.uid);
-                    if (res.ok) {
-                      pushToast(`Duo request sent to ${profile.nickname} (mock preview)`, "success");
-                    } else {
-                      pushToast(res.reason, "error");
+                  onClick={async () => {
+                    if (isMockMode) {
+                      const res = sendDuoReq(profile.uid);
+                      if (res.ok) {
+                        pushToast(`Duo request sent to ${profile.nickname} (mock preview)`, "success");
+                      } else {
+                        pushToast(res.reason, "error");
+                      }
+                      return;
+                    }
+                    try {
+                      await sendDuoReqMut.mutateAsync(profile.uid);
+                      pushToast(`Duo request sent to ${profile.nickname}`, "success");
+                    } catch (err) {
+                      pushToast(
+                        err instanceof DuoVerseApiError ? err.message : "Could not send Duo request.",
+                        "error",
+                      );
                     }
                   }}
                 >
@@ -263,7 +384,7 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
                 </Button>
               )}
 
-              {relationship === "duo_sent" && (
+              {isMockMode && relationship === "duo_sent" && (
                 <Button
                   variant="secondary"
                   onClick={() => {
@@ -275,7 +396,13 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
                 </Button>
               )}
 
-              {relationship === "duo_received" && (
+              {!isMockMode && (relationship === "duo_sent" || relationship === "duo_received") && (
+                <Button asChild variant="secondary">
+                  <Link href={ROUTES.friendsDuo}>Manage Duo request</Link>
+                </Button>
+              )}
+
+              {isMockMode && relationship === "duo_received" && (
                 <>
                   <Button
                     onClick={() => {
@@ -311,7 +438,6 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
             </>
           )}
 
-          {/* Safety entry points */}
           <Button variant="ghost" onClick={() => setReportOpen(true)}>
             <Flag className="h-4 w-4" aria-hidden="true" />
             Report
@@ -337,12 +463,13 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
         )}
       </section>
 
-      {/* Bio & Stats — strictly gated to friends & Duo */}
       {showBioAndStats ? (
         <div className="space-y-6">
           <section className="rounded-[var(--radius-lg)] bg-bg-surface p-5">
             <SectionHeader title="Bio" />
-            <p className="text-sm leading-6 text-text-secondary">{profile.bio}</p>
+            <p className="text-sm leading-6 text-text-secondary">
+              {profile.bio || "No bio yet."}
+            </p>
           </section>
 
           <section className="space-y-3">
@@ -350,33 +477,37 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
               title="Game stats"
               action={<span className="text-xs text-text-muted">Match history stays private</span>}
             />
-            <div className="grid gap-3 sm:grid-cols-3">
-              {profile.stats.map((row) => (
-                <div key={row.gameId} className="rounded-[var(--radius-lg)] bg-bg-surface p-4">
-                  <h3 className="text-base font-semibold text-text-primary">
-                    {GAME_REGISTRY[row.gameId].name}
-                  </h3>
-                  <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-[var(--radius-sm)] bg-bg-raised p-2">
-                      <dt className="text-xs text-text-muted">Wins</dt>
-                      <dd className="dv-mono text-base font-semibold text-success">{row.wins}</dd>
-                    </div>
-                    <div className="rounded-[var(--radius-sm)] bg-bg-raised p-2">
-                      <dt className="text-xs text-text-muted">Draws</dt>
-                      <dd className="dv-mono text-base font-semibold text-text-primary">
-                        {row.draws}
-                      </dd>
-                    </div>
-                    <div className="rounded-[var(--radius-sm)] bg-bg-raised p-2">
-                      <dt className="text-xs text-text-muted">Losses</dt>
-                      <dd className="dv-mono text-base font-semibold text-text-secondary">
-                        {row.losses}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              ))}
-            </div>
+            {profile.stats.length === 0 ? (
+              <p className="text-sm text-text-muted">No completed matches yet.</p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-3">
+                {profile.stats.map((row) => (
+                  <div key={row.gameId} className="rounded-[var(--radius-lg)] bg-bg-surface p-4">
+                    <h3 className="text-base font-semibold text-text-primary">
+                      {GAME_REGISTRY[row.gameId].name}
+                    </h3>
+                    <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-[var(--radius-sm)] bg-bg-raised p-2">
+                        <dt className="text-xs text-text-muted">Wins</dt>
+                        <dd className="dv-mono text-base font-semibold text-success">{row.wins}</dd>
+                      </div>
+                      <div className="rounded-[var(--radius-sm)] bg-bg-raised p-2">
+                        <dt className="text-xs text-text-muted">Draws</dt>
+                        <dd className="dv-mono text-base font-semibold text-text-primary">
+                          {row.draws}
+                        </dd>
+                      </div>
+                      <div className="rounded-[var(--radius-sm)] bg-bg-raised p-2">
+                        <dt className="text-xs text-text-muted">Losses</dt>
+                        <dd className="dv-mono text-base font-semibold text-text-secondary">
+                          {row.losses}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
       ) : (
@@ -399,12 +530,24 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
       <ConfirmDialog
         open={confirmUnfriend}
         title={`Unfriend ${profile.nickname}?`}
-        description="Ends any Duo; chat becomes read-only. (Mock preview)"
+        description="Ends any Duo; chat becomes read-only."
         confirmLabel="Unfriend"
         cancelLabel="Cancel"
-        onConfirm={() => {
-          const res = unfriendPlayer(profile.uid);
-          if (res.ok) pushToast(`Unfriended ${profile.nickname} (mock preview)`, "info");
+        onConfirm={async () => {
+          if (isMockMode) {
+            const res = unfriendPlayer(profile.uid);
+            if (res.ok) pushToast(`Unfriended ${profile.nickname} (mock preview)`, "info");
+          } else {
+            try {
+              await unfriendMut.mutateAsync(profile.uid);
+              pushToast(`Unfriended ${profile.nickname}`, "info");
+            } catch (err) {
+              pushToast(
+                err instanceof DuoVerseApiError ? err.message : "Could not unfriend player.",
+                "error",
+              );
+            }
+          }
           setConfirmUnfriend(false);
         }}
         onCancel={() => setConfirmUnfriend(false)}
@@ -413,12 +556,24 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
       <ConfirmDialog
         open={confirmEndDuo}
         title="End Duo?"
-        description="Your streak and Duo stats reset; match history stays. (Mock preview)"
+        description="Your streak and Duo stats reset; match history stays."
         confirmLabel="End Duo"
         cancelLabel="Keep Duo"
-        onConfirm={() => {
-          const res = endActiveDuo(profile.uid);
-          if (res.ok) pushToast(`Ended Duo with ${profile.nickname} (mock preview)`, "info");
+        onConfirm={async () => {
+          if (isMockMode) {
+            const res = endActiveDuo(profile.uid);
+            if (res.ok) pushToast(`Ended Duo with ${profile.nickname} (mock preview)`, "info");
+          } else {
+            try {
+              await endDuoMut.mutateAsync();
+              pushToast(`Ended Duo with ${profile.nickname}`, "info");
+            } catch (err) {
+              pushToast(
+                err instanceof DuoVerseApiError ? err.message : "Could not end Duo.",
+                "error",
+              );
+            }
+          }
           setConfirmEndDuo(false);
         }}
         onCancel={() => setConfirmEndDuo(false)}
@@ -427,12 +582,24 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
       <ConfirmDialog
         open={confirmBlock}
         title={`Block ${profile.nickname}?`}
-        description="Removes friendship and Duo, and hides the chat. Note: client-side blocking is a mock UI preview only."
+        description="Removes friendship and Duo, and hides the chat."
         confirmLabel="Block player"
         cancelLabel="Cancel"
-        onConfirm={() => {
-          const res = block(profile.uid);
-          if (res.ok) pushToast(`Blocked ${profile.nickname} (mock preview)`, "info");
+        onConfirm={async () => {
+          if (isMockMode) {
+            const res = block(profile.uid);
+            if (res.ok) pushToast(`Blocked ${profile.nickname} (mock preview)`, "info");
+          } else {
+            try {
+              await blockMut.mutateAsync(profile.uid);
+              pushToast(`Blocked ${profile.nickname}`, "info");
+            } catch (err) {
+              pushToast(
+                err instanceof DuoVerseApiError ? err.message : "Could not block player.",
+                "error",
+              );
+            }
+          }
           setConfirmBlock(false);
         }}
         onCancel={() => setConfirmBlock(false)}
@@ -444,15 +611,38 @@ export function PlayerProfileByUidView({ uid }: PlayerProfileByUidViewProps) {
         targetUid={profile.uid}
         allowBlockOption={relationship !== "blocked"}
         onClose={() => setReportOpen(false)}
-        onSubmit={({ reason, note, alsoBlock }) => {
-          submitReport({ targetUid: profile.uid, reason, note, alsoBlock });
-          pushToast(
-            alsoBlock
-              ? `Report sent and ${profile.nickname} blocked (mock preview)`
-              : "Report sent (mock preview)",
-            "success",
-          );
-          setReportOpen(false);
+        onSubmit={async ({ reason, note, alsoBlock }) => {
+          if (isMockMode) {
+            submitReport({ targetUid: profile.uid, reason, note, alsoBlock });
+            pushToast(
+              alsoBlock
+                ? `Report sent and ${profile.nickname} blocked (mock preview)`
+                : "Report sent (mock preview)",
+              "success",
+            );
+            setReportOpen(false);
+            return;
+          }
+          try {
+            await submitReportMut.mutateAsync({
+              targetUid: profile.uid,
+              reason,
+              note,
+              alsoBlock,
+            });
+            pushToast(
+              alsoBlock
+                ? `Report sent and ${profile.nickname} blocked`
+                : "Report sent",
+              "success",
+            );
+            setReportOpen(false);
+          } catch (err) {
+            pushToast(
+              err instanceof DuoVerseApiError ? err.message : "Could not send report.",
+              "error",
+            );
+          }
         }}
       />
     </div>

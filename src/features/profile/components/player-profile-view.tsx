@@ -11,8 +11,11 @@ import { ProfileCover } from "@/components/shared/profile-cover";
 import { SectionHeader } from "@/components/shared/section-header";
 import { XpBar } from "@/components/shared/xp-bar";
 import { Button } from "@/components/ui/button";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { EditProfileDialog } from "@/features/profile/components/edit-profile-dialog";
-import { env } from "@/lib/env";
+import { useMatchHistoryQuery } from "@/features/realtime/hooks/use-games-queries";
+import { formatShortRelativeTime } from "@/features/social/social-mappers";
+import { env, isMockMode } from "@/lib/env";
 import { GAMES } from "@/lib/constants/games";
 import { ROUTES } from "@/lib/constants/routes";
 import { copyToClipboard } from "@/lib/utils/clipboard";
@@ -23,15 +26,18 @@ import { cn } from "@/lib/utils/cn";
 type ProfileDemoState = "normal" | "empty" | "error";
 
 export function PlayerProfileView() {
-  const nickname = useMockAccountStore((s) => s.nickname);
-  const uid = useMockAccountStore((s) => s.uid);
-  const level = useMockAccountStore((s) => s.level);
-  const xp = useMockAccountStore((s) => s.xp);
-  const bio = useMockAccountStore((s) => s.bio);
-  const coverId = useMockAccountStore((s) => s.coverId);
-  const avatar = useMockAccountStore((s) => s.avatar);
-  const stats = useMockAccountStore((s) => s.stats);
-  const history = useMockAccountStore((s) => s.history);
+  const authQuery = useAuthSession();
+  const liveHistoryQuery = useMatchHistoryQuery({ limit: 10 });
+
+  const mockNickname = useMockAccountStore((s) => s.nickname);
+  const mockUid = useMockAccountStore((s) => s.uid);
+  const mockLevel = useMockAccountStore((s) => s.level);
+  const mockXp = useMockAccountStore((s) => s.xp);
+  const mockBio = useMockAccountStore((s) => s.bio);
+  const mockCoverId = useMockAccountStore((s) => s.coverId);
+  const mockAvatar = useMockAccountStore((s) => s.avatar);
+  const mockStats = useMockAccountStore((s) => s.stats);
+  const mockHistory = useMockAccountStore((s) => s.history);
   const updateProfile = useMockAccountStore((s) => s.updateProfile);
   const resetProfileToEmptyDemo = useMockAccountStore((s) => s.resetProfileToEmptyDemo);
   const resetProfileToFilledDemo = useMockAccountStore((s) => s.resetProfileToFilledDemo);
@@ -40,6 +46,41 @@ export function PlayerProfileView() {
   const [editOpen, setEditOpen] = useState(false);
   const [demoState, setDemoState] = useState<ProfileDemoState>("normal");
   const [simulateSaveError, setSimulateSaveError] = useState(false);
+
+  if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
+    return (
+      <div className="mx-auto max-w-[1000px] space-y-6">
+        <EmptyState
+          message="Sign in to view your profile and match history."
+          action={
+            <Button asChild>
+              <Link href={ROUTES.login}>Log in</Link>
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const liveUser = authQuery.data?.user;
+  const nickname = isMockMode ? mockNickname : (liveUser?.nickname ?? "Player");
+  const uid = isMockMode ? mockUid : (liveUser?.uid ?? "");
+  const level = isMockMode ? mockLevel : (liveUser?.level ?? 1);
+  const xp = isMockMode ? mockXp : (liveUser?.xp ?? 0);
+  const bio = isMockMode ? mockBio : "";
+  const coverId = isMockMode ? mockCoverId : "cosmic-orbits";
+  const avatar = isMockMode ? mockAvatar : (liveUser?.avatar ?? mockAvatar);
+  const stats = isMockMode ? mockStats : [];
+  const history = isMockMode
+    ? mockHistory
+    : (liveHistoryQuery.data?.items ?? []).map((entry) => ({
+        id: entry.id,
+        gameId: entry.gameId,
+        opponentName: entry.opponentName,
+        result: entry.result,
+        whenLabel: formatShortRelativeTime(entry.playedAtIso),
+        xpEarned: entry.xpEarned,
+      }));
 
   const handleCopyUid = async () => {
     const ok = await copyToClipboard(uid);
@@ -57,9 +98,10 @@ export function PlayerProfileView() {
 
   return (
     <div className="mx-auto max-w-[1000px] space-y-6">
-      <MockNotice message="Mock profile preview — edits stay in memory for this session only and are not saved to a backend database." />
+      {isMockMode && (
+        <MockNotice message="Mock profile preview — edits stay in memory for this session only and are not saved to a backend database." />
+      )}
 
-      {/* Identity Header Card */}
       <section
         aria-label="Player identity"
         className="overflow-hidden rounded-[var(--radius-xl)] bg-bg-surface"
@@ -86,16 +128,20 @@ export function PlayerProfileView() {
                   Settings
                 </Link>
               </Button>
-              <Button asChild variant="secondary">
-                <Link href={ROUTES.meAvatar}>
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  Edit avatar
-                </Link>
-              </Button>
-              <Button onClick={() => setEditOpen(true)}>
-                <Pencil className="h-4 w-4" aria-hidden="true" />
-                Edit profile
-              </Button>
+              {isMockMode && (
+                <>
+                  <Button asChild variant="secondary">
+                    <Link href={ROUTES.meAvatar}>
+                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      Edit avatar
+                    </Link>
+                  </Button>
+                  <Button onClick={() => setEditOpen(true)}>
+                    <Pencil className="h-4 w-4" aria-hidden="true" />
+                    Edit profile
+                  </Button>
+                </>
+              )}
             </div>
           </div>
 
@@ -118,7 +164,7 @@ export function PlayerProfileView() {
               <p className="mt-4 max-w-[640px] text-sm leading-6 text-text-secondary sm:text-base">
                 {bio}
               </p>
-            ) : (
+            ) : isMockMode ? (
               <p className="mt-4 text-sm italic text-text-muted">
                 No bio yet —{" "}
                 <button
@@ -130,76 +176,81 @@ export function PlayerProfileView() {
                 </button>
                 .
               </p>
-            )}
+            ) : null}
           </div>
         </div>
       </section>
 
-      {/* Stats */}
-      <section aria-labelledby="profile-stats-heading">
-        <SectionHeader id="profile-stats-heading" title="Game stats" />
-        {demoState === "error" ? (
-          <ErrorState
-            message="Couldn’t load your game stats. Try again."
-            onRetry={() => applyDemoState("normal")}
-          />
-        ) : stats.length === 0 ? (
-          <EmptyState
-            message="No matches played yet. Stats appear here once you finish a game."
-            action={
-              <Button asChild variant="secondary">
-                <Link href={ROUTES.home}>Find a game</Link>
-              </Button>
-            }
-          />
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-3">
-            {stats.map((row) => {
-              const game = GAMES[row.gameId];
-              return (
-                <div key={row.gameId} className="rounded-[var(--radius-lg)] bg-bg-surface p-4 sm:p-5">
-                  <h3 className="text-[17px] font-semibold leading-6 text-text-primary">
-                    {game.name}
-                  </h3>
-                  <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-[var(--radius-sm)] bg-bg-raised px-2 py-2">
-                      <dt className="text-xs font-medium text-text-muted">Wins</dt>
-                      <dd className="dv-mono mt-0.5 text-lg font-semibold text-success">
-                        {row.wins}
-                      </dd>
-                    </div>
-                    <div className="rounded-[var(--radius-sm)] bg-bg-raised px-2 py-2">
-                      <dt className="text-xs font-medium text-text-muted">Draws</dt>
-                      <dd className="dv-mono mt-0.5 text-lg font-semibold text-text-primary">
-                        {row.draws}
-                      </dd>
-                    </div>
-                    <div className="rounded-[var(--radius-sm)] bg-bg-raised px-2 py-2">
-                      <dt className="text-xs font-medium text-text-muted">Losses</dt>
-                      <dd className="dv-mono mt-0.5 text-lg font-semibold text-text-secondary">
-                        {row.losses}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      {isMockMode && (
+        <section aria-labelledby="profile-stats-heading">
+          <SectionHeader id="profile-stats-heading" title="Game stats" />
+          {demoState === "error" ? (
+            <ErrorState
+              message="Couldn’t load your game stats. Try again."
+              onRetry={() => applyDemoState("normal")}
+            />
+          ) : stats.length === 0 ? (
+            <EmptyState
+              message="No matches played yet. Stats appear here once you finish a game."
+              action={
+                <Button asChild variant="secondary">
+                  <Link href={ROUTES.home}>Find a game</Link>
+                </Button>
+              }
+            />
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {stats.map((row) => {
+                const game = GAMES[row.gameId];
+                return (
+                  <div key={row.gameId} className="rounded-[var(--radius-lg)] bg-bg-surface p-4 sm:p-5">
+                    <h3 className="text-[17px] font-semibold leading-6 text-text-primary">
+                      {game.name}
+                    </h3>
+                    <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-[var(--radius-sm)] bg-bg-raised px-2 py-2">
+                        <dt className="text-xs font-medium text-text-muted">Wins</dt>
+                        <dd className="dv-mono mt-0.5 text-lg font-semibold text-success">
+                          {row.wins}
+                        </dd>
+                      </div>
+                      <div className="rounded-[var(--radius-sm)] bg-bg-raised px-2 py-2">
+                        <dt className="text-xs font-medium text-text-muted">Draws</dt>
+                        <dd className="dv-mono mt-0.5 text-lg font-semibold text-text-primary">
+                          {row.draws}
+                        </dd>
+                      </div>
+                      <div className="rounded-[var(--radius-sm)] bg-bg-raised px-2 py-2">
+                        <dt className="text-xs font-medium text-text-muted">Losses</dt>
+                        <dd className="dv-mono mt-0.5 text-lg font-semibold text-text-secondary">
+                          {row.losses}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
-      {/* Match history preview (private to owner per Stage 5) */}
       <section aria-labelledby="profile-history-heading">
         <SectionHeader
           id="profile-history-heading"
           title="Recent match history"
           action={<span className="text-xs font-medium text-text-muted">Only visible to you</span>}
         />
-        {demoState === "error" ? (
+        {(isMockMode ? demoState === "error" : liveHistoryQuery.isError) ? (
           <ErrorState
             message="Couldn’t load match history. Try again."
-            onRetry={() => applyDemoState("normal")}
+            onRetry={() => {
+              if (isMockMode) applyDemoState("normal");
+              else void liveHistoryQuery.refetch();
+            }}
           />
+        ) : !isMockMode && liveHistoryQuery.isLoading ? (
+          <div className="dv-skeleton h-24 rounded-[var(--radius-lg)]" aria-busy="true" />
         ) : history.length === 0 ? (
           <EmptyState message="Your completed matches will show up here." />
         ) : (
@@ -236,7 +287,6 @@ export function PlayerProfileView() {
         )}
       </section>
 
-      {/* Mobile shortcuts required by Stage 5 p.21 ("On phones, /me also lists History, Ranks and Settings.") */}
       <section aria-label="Account shortcuts" className="rounded-[var(--radius-lg)] bg-bg-surface sm:hidden">
         <div className="divide-y divide-border-subtle">
           <Link
@@ -262,8 +312,7 @@ export function PlayerProfileView() {
         </div>
       </section>
 
-      {/* Dev-only state toggles for reviewing empty & error states */}
-      {env.enableDevControls && (
+      {isMockMode && env.enableDevControls && (
         <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-dashed border-border-strong bg-bg-base p-3 text-xs">
           <span className="font-semibold text-text-muted">Profile preview state (dev only):</span>
           {(["normal", "empty", "error"] as const).map((mode) => (
@@ -294,7 +343,7 @@ export function PlayerProfileView() {
         </div>
       )}
 
-      {editOpen && (
+      {isMockMode && editOpen && (
         <EditProfileDialog
           open={editOpen}
           initialNickname={nickname}
