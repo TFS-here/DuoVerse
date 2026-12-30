@@ -115,9 +115,11 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
   const [loadErrorState, setLoadErrorState] = useState<{ code: string; message: string } | null>(null);
   const [loadedCode, setLoadedCode] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [moveInFlight, setMoveInFlight] = useState(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const joinedSocketRoomRef = useRef<string | null>(null);
+  const moveInFlightRef = useRef(false);
 
   const loadError = loadErrorState?.code === normalizedCode ? loadErrorState.message : null;
   const loadingRoom = loadedCode !== normalizedCode && !liveRoom && !loadError;
@@ -279,15 +281,53 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
   const match = liveRoom.match;
   const isMyTurn = Boolean(match && match.turnUid === selfUid && !match.outcome);
 
+  const resyncRoomNow = async (): Promise<boolean> => {
+    try {
+      if (useRealtimeStore.getState().connectionStatus === "connected") {
+        const ack = await getRealtimeSocket().emitWithAck<
+          { code: string; lastSeenVersion: number },
+          { room: RoomStateDTO }
+        >("room:resync", {
+          code: normalizedCode,
+          lastSeenVersion: useRealtimeStore.getState().lastSeenVersion,
+        });
+        if (ack.ok) {
+          applyRoomState(ack.data.room);
+          return true;
+        }
+      }
+      const dto = await fetchLiveRoom(normalizedCode);
+      applyRoomState(dto);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const getLatestVersion = () => {
+    const rt = useRealtimeStore.getState();
+    return rt.liveRoom?.code === liveRoom.code ? rt.liveRoom.version : liveRoom.version;
+  };
+
   const emitReady = async (ready: boolean) => {
     setBusyAction(true);
     try {
       const ack = await getRealtimeSocket().emitWithAck("room:ready", {
         code: liveRoom.code,
         ready,
-        expectedVersion: liveRoom.version,
+        expectedVersion: getLatestVersion(),
       });
-      if (!ack.ok) pushToast(ack.error.message, "error");
+      if (!ack.ok) {
+        if (ack.error.code === "VERSION_CONFLICT") {
+          const synced = await resyncRoomNow();
+          pushToast(
+            synced ? "Room updated — please try again." : ack.error.message,
+            synced ? "info" : "error",
+          );
+        } else {
+          pushToast(ack.error.message, "error");
+        }
+      }
     } finally {
       setBusyAction(false);
     }
@@ -300,9 +340,19 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
       const ack = await getRealtimeSocket().emitWithAck("room:select_game", {
         code: liveRoom.code,
         gameId: nextGameId,
-        expectedVersion: liveRoom.version,
+        expectedVersion: getLatestVersion(),
       });
-      if (!ack.ok) pushToast(ack.error.message, "error");
+      if (!ack.ok) {
+        if (ack.error.code === "VERSION_CONFLICT") {
+          const synced = await resyncRoomNow();
+          pushToast(
+            synced ? "Room updated — please try again." : ack.error.message,
+            synced ? "info" : "error",
+          );
+        } else {
+          pushToast(ack.error.message, "error");
+        }
+      }
     } finally {
       setBusyAction(false);
     }
@@ -314,16 +364,39 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
       | { type: "four_drop"; col: number }
       | { type: "memory_flip"; index: number },
   ) => {
-    if (!match || !isMyTurn || match.pendingMismatch) return;
-    const ack = await getRealtimeSocket().emitWithAck("match:action", {
-      code: liveRoom.code,
-      matchId: match.id,
-      gameId: match.gameId,
-      expectedVersion: liveRoom.version,
-      idempotencyKey: crypto.randomUUID(),
-      action,
-    });
-    if (!ack.ok) pushToast(ack.error.message, "error");
+    if (!match || !isMyTurn || match.pendingMismatch || moveInFlightRef.current) return;
+    moveInFlightRef.current = true;
+    setMoveInFlight(true);
+    try {
+      const sentVersion = getLatestVersion();
+      const ack = await getRealtimeSocket().emitWithAck<unknown, { version: number }>(
+        "match:action",
+        {
+          code: liveRoom.code,
+          matchId: match.id,
+          gameId: match.gameId,
+          expectedVersion: sentVersion,
+          idempotencyKey: crypto.randomUUID(),
+          action,
+        },
+      );
+      if (!ack.ok) {
+        if (ack.error.code === "VERSION_CONFLICT") {
+          const synced = await resyncRoomNow();
+          pushToast(
+            synced ? "Board synced with the server." : ack.error.message,
+            synced ? "info" : "error",
+          );
+        } else {
+          pushToast(ack.error.message, "error");
+        }
+      } else if (ack.data.version > sentVersion + 1) {
+        void resyncRoomNow();
+      }
+    } finally {
+      moveInFlightRef.current = false;
+      setMoveInFlight(false);
+    }
   };
 
   const emitRematch = async () => {
@@ -578,7 +651,7 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
                 board={match.board as TttBoard}
                 outcome={mapBoardOutcome(match.outcome, liveRoom.slots)}
                 activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
-                disabled={!isMyTurn || !isPlaying}
+                disabled={!isMyTurn || !isPlaying || moveInFlight}
                 onSelectCell={(cell) => void emitAction({ type: "ttt_place", cell })}
               />
             )}
@@ -588,7 +661,7 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
                 outcome={mapFourOutcome(match.outcome, liveRoom.slots)}
                 activeSeat={match.turnUid === liveRoom.slots[0]?.player.uid ? 1 : 2}
                 lastMoveIndex={null}
-                disabled={!isMyTurn || !isPlaying}
+                disabled={!isMyTurn || !isPlaying || moveInFlight}
                 onSelectColumn={(col) => void emitAction({ type: "four_drop", col })}
               />
             )}
@@ -597,7 +670,7 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
                 cards={match.board as PublicMemoryCard[]}
                 p1Name={liveRoom.slots[0]?.player.nickname ?? "Player 1"}
                 p2Name={liveRoom.slots[1]?.player.nickname ?? "Player 2"}
-                disabled={!isMyTurn || !isPlaying || Boolean(match.pendingMismatch)}
+                disabled={!isMyTurn || !isPlaying || Boolean(match.pendingMismatch) || moveInFlight}
                 onFlipCard={(index) => void emitAction({ type: "memory_flip", index })}
               />
             )}
