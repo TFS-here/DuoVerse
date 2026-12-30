@@ -3,29 +3,84 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
+import { EmptyState } from "@/components/shared/empty-state";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { TextField } from "@/components/shared/text-field";
 import { Button } from "@/components/ui/button";
+import { AUTH_SESSION_QUERY_KEY, useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import { saveOnboardingNicknameWithApi } from "@/lib/api/auth";
+import { DuoVerseApiError } from "@/lib/api/client";
 import { ROUTES } from "@/lib/constants/routes";
+import { isMockMode } from "@/lib/env";
 import { countGraphemes } from "@/lib/utils/unicode-text";
 import { mockSaveOnboardingNickname } from "@/mocks/api/profile";
 import { nicknameSchema } from "@/schemas/auth.schema";
 import { useMockAccountStore } from "@/stores/use-mock-account-store";
 import { useToastStore } from "@/stores/use-toast-store";
+import type { AvatarConfig } from "@/types";
 
 export function NicknameOnboardingForm() {
-  const router = useRouter();
-  const inputRef = useRef<HTMLInputElement>(null);
-
+  const authQuery = useAuthSession();
   const storedNickname = useMockAccountStore((s) => s.nickname);
-  const avatar = useMockAccountStore((s) => s.avatar);
-  const uid = useMockAccountStore((s) => s.uid);
+  const mockAvatar = useMockAccountStore((s) => s.avatar);
+  const mockUid = useMockAccountStore((s) => s.uid);
+
+  if (!isMockMode) {
+    if (authQuery.isLoading) {
+      return <div className="dv-skeleton h-72 rounded-[var(--radius-xl)]" aria-busy="true" />;
+    }
+    const liveUser = authQuery.data?.user;
+    if (!liveUser) {
+      return (
+        <EmptyState
+          message="Sign in to choose your nickname."
+          action={
+            <Button asChild>
+              <Link href={ROUTES.login}>Log in</Link>
+            </Button>
+          }
+        />
+      );
+    }
+    return (
+      <NicknameOnboardingInner
+        key={liveUser.uid}
+        initialNickname={liveUser.nickname}
+        avatar={liveUser.avatar}
+        uid={liveUser.uid}
+      />
+    );
+  }
+
+  return (
+    <NicknameOnboardingInner
+      key="mock"
+      initialNickname={storedNickname}
+      avatar={mockAvatar}
+      uid={mockUid}
+    />
+  );
+}
+
+function NicknameOnboardingInner({
+  initialNickname,
+  avatar,
+  uid,
+}: {
+  initialNickname: string;
+  avatar: AvatarConfig;
+  uid: string;
+}) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const inputRef = useRef<HTMLInputElement>(null);
   const setNickname = useMockAccountStore((s) => s.setNickname);
   const pushToast = useToastStore((s) => s.push);
 
-  const [value, setValue] = useState(storedNickname);
+  const [value, setValue] = useState(initialNickname);
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -48,14 +103,27 @@ export function NicknameOnboardingForm() {
     setError(null);
     setSubmitting(true);
     try {
-      const result = await mockSaveOnboardingNickname(parsed.data);
-      if (result.status === "error") {
-        setSaveError(result.message);
+      if (isMockMode) {
+        const result = await mockSaveOnboardingNickname(parsed.data);
+        if (result.status === "error") {
+          setSaveError(result.message);
+          return;
+        }
+        setNickname(result.data.nickname);
+        pushToast(`Nickname set to ${result.data.nickname} (mock preview)`, "success");
+        router.push(ROUTES.meAvatar);
         return;
       }
-      setNickname(result.data.nickname);
-      pushToast(`Nickname set to ${result.data.nickname} (mock preview)`, "success");
+      const liveSession = await saveOnboardingNicknameWithApi(parsed.data);
+      queryClient.setQueryData(AUTH_SESSION_QUERY_KEY, liveSession);
+      pushToast(`Nickname set to ${liveSession.user.nickname}`, "success");
       router.push(ROUTES.meAvatar);
+    } catch (err) {
+      setSaveError(
+        err instanceof DuoVerseApiError
+          ? err.message
+          : "Couldn't save your nickname. Please try again.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -77,10 +145,12 @@ export function NicknameOnboardingForm() {
         friends add you using your unique player ID.
       </p>
 
-      <MockNotice
-        className="mt-4"
-        message="Mock preview only — your nickname updates the in-memory preview session and is not saved to a real account. Try typing a blocked sample word like “admin” to preview rejection."
-      />
+      {isMockMode && (
+        <MockNotice
+          className="mt-4"
+          message="Mock preview only — your nickname updates the in-memory preview session and is not saved to a real account. Try typing a blocked sample word like “admin” to preview rejection."
+        />
+      )}
 
       {/* Live identity card preview */}
       <div className="mt-6 flex items-center gap-4 rounded-[var(--radius-lg)] bg-bg-raised p-4">

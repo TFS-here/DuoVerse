@@ -1,10 +1,12 @@
 import { HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import type {
   AuthSessionResponseDTO,
+  AvatarConfigDTO,
   CurrentPlayerDTO,
   LoginRequestDTO,
   RegisterRequestDTO,
   ResetPasswordRequestDTO,
+  UpdateProfileRequestDTO,
 } from "@duoverse/contracts";
 import { ApiException } from "../common/api-exception";
 import { VoiceRealtimeBridgeService } from "../common/voice-realtime-bridge.service";
@@ -45,6 +47,31 @@ export interface RequestMeta {
   userAgent: string | null;
 }
 
+const RESERVED_NICKNAMES = new Set([
+  "admin",
+  "administrator",
+  "moderator",
+  "mod",
+  "duoverse",
+  "system",
+  "support",
+  "staff",
+]);
+
+function assertAllowedNickname(raw: string): string {
+  const cleaned = raw.trim();
+  const normalized = cleaned.toLowerCase().replace(/[\s_.-]+/g, "");
+  if (RESERVED_NICKNAMES.has(normalized) || RESERVED_NICKNAMES.has(cleaned.toLowerCase())) {
+    throw new ApiException({
+      status: HttpStatus.BAD_REQUEST,
+      code: "VALIDATION_ERROR",
+      message: "That nickname is reserved. Please pick another.",
+      fieldErrors: { nickname: "That nickname is reserved. Please pick another." },
+    });
+  }
+  return cleaned;
+}
+
 /** Projects user record into public-safe CurrentPlayerDTO (never exposes birthDate/email/hashes). */
 export function toCurrentPlayerDto(user: AuthUserRecord, now = new Date()): CurrentPlayerDTO {
   const suspended =
@@ -74,6 +101,8 @@ export function toCurrentPlayerDto(user: AuthUserRecord, now = new Date()): Curr
     onboardingComplete: user.onboardingCompletedAt !== null,
     suspended,
     restriction: activeRestriction,
+    bio: user.bio ?? "",
+    coverId: user.coverId ?? "cosmic-orbits",
   };
 }
 
@@ -562,5 +591,92 @@ export class AuthService {
     });
 
     return { reauthValidUntil: until.toISOString() };
+  }
+
+  async updateProfile(
+    auth: AuthContext,
+    dto: UpdateProfileRequestDTO,
+    meta: RequestMeta,
+  ): Promise<AuthSessionResponseDTO> {
+    await this.enforceRateLimit(
+      "profile",
+      auth.user.id,
+      AUTH_RATE_LIMITS.profileUpdate.limit,
+      AUTH_RATE_LIMITS.profileUpdate.windowSeconds,
+    );
+    const nickname = assertAllowedNickname(dto.nickname);
+    const updated = await this.repo.updateProfile({
+      userId: auth.user.id,
+      nickname,
+      bio: dto.bio.trim(),
+      coverId: dto.coverId,
+      now: new Date(),
+    });
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "profile_updated",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { coverId: dto.coverId },
+    });
+    return { user: toCurrentPlayerDto(updated) };
+  }
+
+  async saveOnboardingNickname(
+    auth: AuthContext,
+    rawNickname: string,
+    meta: RequestMeta,
+  ): Promise<AuthSessionResponseDTO> {
+    await this.enforceRateLimit(
+      "profile",
+      auth.user.id,
+      AUTH_RATE_LIMITS.profileUpdate.limit,
+      AUTH_RATE_LIMITS.profileUpdate.windowSeconds,
+    );
+    const nickname = assertAllowedNickname(rawNickname);
+    const updated = await this.repo.updateProfile({
+      userId: auth.user.id,
+      nickname,
+      markOnboardingComplete: true,
+      now: new Date(),
+    });
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "onboarding_nickname_set",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return { user: toCurrentPlayerDto(updated) };
+  }
+
+  async updateAvatar(
+    auth: AuthContext,
+    avatar: AvatarConfigDTO,
+    meta: RequestMeta,
+  ): Promise<AuthSessionResponseDTO> {
+    await this.enforceRateLimit(
+      "profile",
+      auth.user.id,
+      AUTH_RATE_LIMITS.profileUpdate.limit,
+      AUTH_RATE_LIMITS.profileUpdate.windowSeconds,
+    );
+    const updated = await this.repo.updateAvatar({
+      userId: auth.user.id,
+      avatar,
+      now: new Date(),
+    });
+    await this.repo.recordAuditEvent({
+      userId: auth.user.id,
+      eventType: "avatar_updated",
+      outcome: "success",
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return { user: toCurrentPlayerDto(updated) };
   }
 }

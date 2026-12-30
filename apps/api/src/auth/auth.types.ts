@@ -10,6 +10,8 @@ export interface AuthUserRecord {
   email: string;
   role: UserRole;
   nickname: string | null;
+  bio?: string;
+  coverId?: string;
   avatarJson: AvatarConfigDTO | null;
   level: number;
   xp: number;
@@ -84,6 +86,20 @@ export interface AuthRepository {
   revokeSessionById(sessionId: string, now: Date): Promise<void>;
   revokeAllUserSessions(userId: string, now: Date): Promise<number>;
   setSessionReauthUntil(sessionId: string, until: Date): Promise<void>;
+
+  updateProfile(input: {
+    userId: string;
+    nickname: string;
+    bio?: string;
+    coverId?: string;
+    markOnboardingComplete?: boolean;
+    now: Date;
+  }): Promise<AuthUserRecord>;
+  updateAvatar(input: {
+    userId: string;
+    avatar: AvatarConfigDTO;
+    now: Date;
+  }): Promise<AuthUserRecord>;
 
   createEmailVerificationToken(input: {
     userId: string;

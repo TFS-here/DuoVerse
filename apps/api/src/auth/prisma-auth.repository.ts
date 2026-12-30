@@ -25,6 +25,8 @@ function mapUser(row: {
   email: string;
   role: "player" | "moderator" | "admin";
   nickname: string | null;
+  bio: string;
+  coverId: string;
   avatarJson: Prisma.JsonValue;
   level: number;
   xp: number;
@@ -299,6 +301,48 @@ export class PrismaAuthRepository implements AuthRepository {
       }
       return token.userId;
     });
+  }
+
+  async updateProfile(input: {
+    userId: string;
+    nickname: string;
+    bio?: string;
+    coverId?: string;
+    markOnboardingComplete?: boolean;
+    now: Date;
+  }): Promise<AuthUserRecord> {
+    const existing = input.markOnboardingComplete
+      ? await this.prisma.user.findUnique({
+          where: { id: input.userId },
+          select: { onboardingCompletedAt: true },
+        })
+      : null;
+    const row = await this.prisma.user.update({
+      where: { id: input.userId },
+      data: {
+        nickname: input.nickname,
+        ...(input.bio !== undefined ? { bio: input.bio } : {}),
+        ...(input.coverId !== undefined ? { coverId: input.coverId } : {}),
+        ...(input.markOnboardingComplete && !existing?.onboardingCompletedAt
+          ? { onboardingCompletedAt: input.now }
+          : {}),
+      },
+    });
+    return mapUser(row);
+  }
+
+  async updateAvatar(input: {
+    userId: string;
+    avatar: AvatarConfigDTO;
+    now: Date;
+  }): Promise<AuthUserRecord> {
+    const row = await this.prisma.user.update({
+      where: { id: input.userId },
+      data: {
+        avatarJson: input.avatar as unknown as Prisma.InputJsonValue,
+      },
+    });
+    return mapUser(row);
   }
 
   async recordAuditEvent(event: AuditEventInput): Promise<void> {

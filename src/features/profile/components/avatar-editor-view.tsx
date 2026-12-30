@@ -3,12 +3,18 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type KeyboardEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, Check, RotateCcw, Shuffle } from "lucide-react";
 import { Avatar } from "@/components/shared/avatar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { EmptyState } from "@/components/shared/empty-state";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { Button } from "@/components/ui/button";
-import { env } from "@/lib/env";
+import { AUTH_SESSION_QUERY_KEY, useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import { SOCIAL_QUERY_KEYS } from "@/features/social/hooks/use-social-queries";
+import { updateAvatarWithApi } from "@/lib/api/auth";
+import { DuoVerseApiError } from "@/lib/api/client";
+import { env, isMockMode } from "@/lib/env";
 import {
   areAvatarsEqual,
   AVATAR_ACCESSORY_OPTIONS,
@@ -36,9 +42,64 @@ const TABS: readonly { id: EditorTab; label: string }[] = [
 ];
 
 export function AvatarEditorView() {
+  const authQuery = useAuthSession();
+  const mockAvatar = useMockAccountStore((s) => s.avatar);
+  const mockNickname = useMockAccountStore((s) => s.nickname);
+
+  if (!isMockMode) {
+    if (authQuery.isLoading) {
+      return (
+        <div className="mx-auto max-w-[1000px] space-y-4">
+          <div className="dv-skeleton h-80 rounded-[var(--radius-xl)]" aria-busy="true" />
+        </div>
+      );
+    }
+    const liveUser = authQuery.data?.user;
+    if (!liveUser) {
+      return (
+        <div className="mx-auto max-w-[1000px] space-y-6">
+          <EmptyState
+            message="Sign in to customize your avatar."
+            action={
+              <Button asChild>
+                <Link href={ROUTES.login}>Log in</Link>
+              </Button>
+            }
+          />
+        </div>
+      );
+    }
+    return (
+      <AvatarEditorInner
+        key={liveUser.uid}
+        savedAvatar={liveUser.avatar}
+        nickname={liveUser.nickname}
+        uid={liveUser.uid}
+      />
+    );
+  }
+
+  return (
+    <AvatarEditorInner
+      key="mock"
+      savedAvatar={mockAvatar}
+      nickname={mockNickname}
+      uid=""
+    />
+  );
+}
+
+function AvatarEditorInner({
+  savedAvatar,
+  nickname,
+  uid,
+}: {
+  savedAvatar: AvatarConfig;
+  nickname: string;
+  uid: string;
+}) {
   const router = useRouter();
-  const savedAvatar = useMockAccountStore((s) => s.avatar);
-  const nickname = useMockAccountStore((s) => s.nickname);
+  const queryClient = useQueryClient();
   const setAvatar = useMockAccountStore((s) => s.setAvatar);
   const pushToast = useToastStore((s) => s.push);
 
@@ -82,13 +143,30 @@ export function AvatarEditorView() {
     setSaveError(null);
     setSaving(true);
     try {
-      const res = await mockSaveAvatar(draft, simulateSaveError);
-      if (res.status === "error") {
-        setSaveError(res.message);
+      if (isMockMode) {
+        const res = await mockSaveAvatar(draft, simulateSaveError);
+        if (res.status === "error") {
+          setSaveError(res.message);
+          return;
+        }
+        setAvatar(res.data.avatar);
+        pushToast("Avatar updated for this preview session (not saved to a real account)", "success");
         return;
       }
-      setAvatar(res.data.avatar);
-      pushToast("Avatar updated for this preview session (not saved to a real account)", "success");
+      const liveSession = await updateAvatarWithApi(draft);
+      queryClient.setQueryData(AUTH_SESSION_QUERY_KEY, liveSession);
+      void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.friends });
+      void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.duo });
+      if (uid) {
+        void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.playerProfile(uid) });
+      }
+      pushToast("Avatar updated", "success");
+    } catch (err) {
+      setSaveError(
+        err instanceof DuoVerseApiError
+          ? err.message
+          : "Couldn't save your avatar. Please try again.",
+      );
     } finally {
       setSaving(false);
     }
@@ -115,7 +193,9 @@ export function AvatarEditorView() {
         </Button>
       </div>
 
-      <MockNotice message="Placeholder SVG avatar parts — customization applies only to your local preview session and is not persisted to a real account." />
+      {isMockMode && (
+        <MockNotice message="Placeholder SVG avatar parts — customization applies only to your local preview session and is not persisted to a real account." />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)] lg:items-start">
         {/* Preview sits left on desktop, top on phones (Stage 5 p.21) */}
@@ -383,7 +463,7 @@ export function AvatarEditorView() {
           )}
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4">
-            {env.enableDevControls ? (
+            {isMockMode && env.enableDevControls ? (
               <button
                 type="button"
                 aria-pressed={simulateSaveError}

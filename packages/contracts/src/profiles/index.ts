@@ -53,12 +53,21 @@ export const PlayerCardSchema = z.object({
   presence: PresenceSchema.optional(),
 });
 
+export const AllowedCoverIdSchema = z.enum([
+  "cosmic-orbits",
+  "board-grid",
+  "calm-waves",
+  "ember-diamonds",
+]);
+
 export const CurrentPlayerSchema = PlayerCardSchema.extend({
   xp: z.number().int().nonnegative(),
   emailVerified: z.boolean(),
   onboardingComplete: z.boolean(),
   suspended: z.boolean(),
   restriction: ModerationRestrictionSchema.nullable().optional(),
+  bio: z.string().optional(),
+  coverId: z.string().optional(),
 });
 
 export const GameStatRowSchema = z.object({
@@ -86,7 +95,13 @@ export const UpdateProfileRequestSchema = z
   .object({
     nickname: NicknameSchema,
     bio: BioSchema,
-    coverId: z.string().min(1).max(64),
+    coverId: AllowedCoverIdSchema,
+  })
+  .strict();
+
+export const UpdateAvatarRequestSchema = z
+  .object({
+    avatar: AvatarConfigSchema,
   })
   .strict();
 
@@ -114,3 +129,5 @@ export type PlayerCardDTO = z.infer<typeof PlayerCardSchema>;
 export type CurrentPlayerDTO = z.infer<typeof CurrentPlayerSchema>;
 export type PublicProfileDTO = z.infer<typeof PublicProfileSchema>;
 export type UpdateProfileRequestDTO = z.infer<typeof UpdateProfileRequestSchema>;
+export type UpdateAvatarRequestDTO = z.infer<typeof UpdateAvatarRequestSchema>;
+export type AllowedCoverId = z.infer<typeof AllowedCoverIdSchema>;

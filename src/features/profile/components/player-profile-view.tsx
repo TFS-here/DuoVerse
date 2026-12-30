@@ -11,10 +11,12 @@ import { ProfileCover } from "@/components/shared/profile-cover";
 import { SectionHeader } from "@/components/shared/section-header";
 import { XpBar } from "@/components/shared/xp-bar";
 import { Button } from "@/components/ui/button";
-import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import { useQueryClient } from "@tanstack/react-query";
+import { AUTH_SESSION_QUERY_KEY, useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { useLogout } from "@/features/auth/hooks/use-logout";
 import { EditProfileDialog } from "@/features/profile/components/edit-profile-dialog";
 import { useMatchHistoryQuery } from "@/features/realtime/hooks/use-games-queries";
+import { SOCIAL_QUERY_KEYS } from "@/features/social/hooks/use-social-queries";
 import { formatShortRelativeTime } from "@/features/social/social-mappers";
 import { env, isMockMode } from "@/lib/env";
 import { GAMES } from "@/lib/constants/games";
@@ -27,6 +29,7 @@ import { cn } from "@/lib/utils/cn";
 type ProfileDemoState = "normal" | "empty" | "error";
 
 export function PlayerProfileView() {
+  const queryClient = useQueryClient();
   const authQuery = useAuthSession();
   const { logout, isLoggingOut } = useLogout();
   const liveHistoryQuery = useMatchHistoryQuery({ limit: 10 });
@@ -69,8 +72,8 @@ export function PlayerProfileView() {
   const uid = isMockMode ? mockUid : (liveUser?.uid ?? "");
   const level = isMockMode ? mockLevel : (liveUser?.level ?? 1);
   const xp = isMockMode ? mockXp : (liveUser?.xp ?? 0);
-  const bio = isMockMode ? mockBio : "";
-  const coverId = isMockMode ? mockCoverId : "cosmic-orbits";
+  const bio = isMockMode ? mockBio : (liveUser?.bio ?? "");
+  const coverId = isMockMode ? mockCoverId : (liveUser?.coverId ?? "cosmic-orbits");
   const avatar = isMockMode ? mockAvatar : (liveUser?.avatar ?? mockAvatar);
   const stats = isMockMode ? mockStats : [];
   const history = isMockMode
@@ -140,20 +143,16 @@ export function PlayerProfileView() {
                   Log out
                 </Button>
               )}
-              {isMockMode && (
-                <>
-                  <Button asChild variant="secondary">
-                    <Link href={ROUTES.meAvatar}>
-                      <Sparkles className="h-4 w-4" aria-hidden="true" />
-                      Edit avatar
-                    </Link>
-                  </Button>
-                  <Button onClick={() => setEditOpen(true)}>
-                    <Pencil className="h-4 w-4" aria-hidden="true" />
-                    Edit profile
-                  </Button>
-                </>
-              )}
+              <Button asChild variant="secondary">
+                <Link href={ROUTES.meAvatar}>
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  Edit avatar
+                </Link>
+              </Button>
+              <Button onClick={() => setEditOpen(true)}>
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+                Edit profile
+              </Button>
             </div>
           </div>
 
@@ -355,18 +354,31 @@ export function PlayerProfileView() {
         </div>
       )}
 
-      {isMockMode && editOpen && (
+      {editOpen && (
         <EditProfileDialog
           open={editOpen}
           initialNickname={nickname}
           initialBio={bio}
           initialCoverId={coverId}
-          simulateError={simulateSaveError}
+          simulateError={isMockMode && simulateSaveError}
           onClose={() => setEditOpen(false)}
-          onSaved={(next) => {
-            updateProfile(next);
+          onSaved={(next, liveSession) => {
+            if (isMockMode) {
+              updateProfile(next);
+              setEditOpen(false);
+              pushToast("Profile updated (mock preview)", "success");
+              return;
+            }
+            if (liveSession) {
+              queryClient.setQueryData(AUTH_SESSION_QUERY_KEY, liveSession);
+            }
+            void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.friends });
+            void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.duo });
+            if (uid) {
+              void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.playerProfile(uid) });
+            }
             setEditOpen(false);
-            pushToast("Profile updated (mock preview)", "success");
+            pushToast("Profile updated", "success");
           }}
         />
       )}

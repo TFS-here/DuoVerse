@@ -2,9 +2,11 @@ import { z } from "zod";
 import {
   AuthSessionResponseSchema,
   type AuthSessionResponseDTO,
+  type AvatarConfigDTO,
   type LoginRequestDTO,
   type RegisterRequestDTO,
   type ResetPasswordRequestDTO,
+  type UpdateProfileRequestDTO,
 } from "@duoverse/contracts";
 import { apiRequest, setCachedCsrfToken } from "@/lib/api/client";
 
@@ -91,5 +93,35 @@ export async function confirmVerificationWithApi(token: string) {
     method: "POST",
     body: { token },
     responseSchema: VerifiedResponseSchema,
+  });
+}
+
+export async function updateProfileWithApi(
+  input: UpdateProfileRequestDTO,
+): Promise<AuthSessionResponseDTO> {
+  return apiRequest("/api/v1/auth/me/profile", {
+    method: "PATCH",
+    body: input,
+    responseSchema: AuthSessionResponseSchema,
+  });
+}
+
+export async function updateAvatarWithApi(
+  avatar: AvatarConfigDTO,
+): Promise<AuthSessionResponseDTO> {
+  return apiRequest("/api/v1/auth/me/avatar", {
+    method: "PATCH",
+    body: { avatar },
+    responseSchema: AuthSessionResponseSchema,
+  });
+}
+
+export async function saveOnboardingNicknameWithApi(
+  nickname: string,
+): Promise<AuthSessionResponseDTO> {
+  return apiRequest("/api/v1/auth/me/onboarding/nickname", {
+    method: "POST",
+    body: { nickname },
+    responseSchema: AuthSessionResponseSchema,
   });
 }
