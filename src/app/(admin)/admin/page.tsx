@@ -5,10 +5,10 @@ export const metadata = { title: "Admin overview" };
 export default function AdminOverviewPage() {
   return (
     <StatusView
-      code="M7"
-      title="Admin & Moderation shell"
-      description="This separate plain-surface AdminShell intentionally avoids brand gradients and glow. Report queues, evidence review, appeals, user actions, announcements, and audit logs arrive in Milestone 7."
-      milestoneNote="Real 2FA/admin authentication is deferred to backend integration (no fake security gate)."
+      code="CLOSED BETA"
+      title="Admin & Moderation Console (Post-Beta)"
+      description="Public access to /api/v1/admin/* is intentionally blocked at the Caddy edge during Closed Beta. The full report queue, evidence review, and moderation workflow UI will ship behind MFA-enforced admin access after Closed Beta."
+      milestoneNote="Voice revocation replay remains restricted to internal admin operators with MFA."
     />
   );
 }
