@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import type { ExecutionContext } from "@nestjs/common";
-import { Reflector } from "@nestjs/core";
+import { Controller, type ExecutionContext, Module, Post } from "@nestjs/common";
+import { NestFactory, Reflector } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { AvatarConfigDTO } from "@duoverse/contracts";
 import { AuthSessionResponseSchema, RegisterRequestSchema } from "@duoverse/contracts";
 import { ApiException } from "../common/api-exception";
+import { createCorsOriginCallback } from "../common/cors-origin";
+import { GlobalExceptionFilter } from "../common/global-exception.filter";
+import { StructuredLoggerService } from "../observability/structured-logger.service";
 import type { AppEnv } from "../config/env.schema";
 import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, SESSION_COOKIE_NAME } from "./auth.constants";
 import {
@@ -37,7 +41,6 @@ import {
 import { ConsoleEmailSenderService } from "./console-email-sender.service";
 import { RedisRateLimiterService } from "./redis-rate-limiter.service";
 import type { RedisService } from "../cache/redis.service";
-import type { StructuredLoggerService } from "../observability/structured-logger.service";
 
 class InMemoryAuthRepository implements AuthRepository {
   users = new Map<string, AuthUserRecord>();
@@ -682,5 +685,62 @@ test("M13.1 toCurrentPlayerDto aligns chat, voice, chat_and_voice, permanent & e
     );
     assert.equal(expDto.restriction, null);
     assert.equal(AuthSessionResponseSchema.safeParse({ user: expDto }).success, true);
+  }
+});
+
+test("CORS origin callback rejects disallowed Origin with 403 ORIGIN_DENIED over HTTP (not 500)", async () => {
+  @Controller("probe")
+  class ProbeController {
+    @Post()
+    ok() {
+      return { ok: true };
+    }
+  }
+
+  @Module({ controllers: [ProbeController] })
+  class ProbeModule {}
+
+  const silentLogger = {
+    info() {},
+    warn() {},
+    error() {},
+  } as unknown as StructuredLoggerService;
+
+  const app = await NestFactory.create<NestExpressApplication>(ProbeModule, { logger: false });
+  app.enableCors({
+    origin: createCorsOriginCallback(new Set(["https://app.duoverse.test"])),
+    credentials: true,
+  });
+  app.useGlobalFilters(new GlobalExceptionFilter(silentLogger));
+  await app.listen(0, "127.0.0.1");
+
+  try {
+    const addr = app.getHttpServer().address();
+    assert.ok(addr && typeof addr === "object");
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    // Disallowed Origin -> 403 ORIGIN_DENIED, no Access-Control-Allow-Origin
+    const denied = await fetch(`${base}/probe`, {
+      method: "POST",
+      headers: { Origin: "https://evil.example" },
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get("access-control-allow-origin"), null);
+    const deniedJson = (await denied.json()) as { error?: { code?: string } };
+    assert.equal(deniedJson.error?.code, "ORIGIN_DENIED");
+
+    // Allowed Origin -> 201 with matching Access-Control-Allow-Origin
+    const allowed = await fetch(`${base}/probe`, {
+      method: "POST",
+      headers: { Origin: "https://app.duoverse.test" },
+    });
+    assert.equal(allowed.status, 201);
+    assert.equal(allowed.headers.get("access-control-allow-origin"), "https://app.duoverse.test");
+
+    // Missing Origin (health probes / server-to-server) -> 201
+    const noOrigin = await fetch(`${base}/probe`, { method: "POST" });
+    assert.equal(noOrigin.status, 201);
+  } finally {
+    await app.close();
   }
 });
