@@ -7,12 +7,14 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { ErrorState } from "@/components/shared/error-state";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { Button } from "@/components/ui/button";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import {
   getWeeklyResetCountdown,
   rankLeaderboardEntries,
 } from "@/features/ranks/ranking";
+import { useRankingsQuery } from "@/features/realtime/hooks/use-games-queries";
 import { GAME_REGISTRY, ROOM_SUPPORTED_GAME_IDS } from "@/games/registry";
-import { env } from "@/lib/env";
+import { env, isMockMode } from "@/lib/env";
 import { ROUTES } from "@/lib/constants/routes";
 import { MOCK_RANK_DATA, type RankPeriod } from "@/mocks/fixtures/ranks";
 import type { GameId } from "@/types";
@@ -21,10 +23,13 @@ import { cn } from "@/lib/utils/cn";
 type RanksDemoMode = "filled" | "empty" | "error";
 
 export function RanksView() {
+  const authQuery = useAuthSession();
   const [gameId, setGameId] = useState<GameId>("tic-tac-toe");
   const [period, setPeriod] = useState<RankPeriod>("week");
   const [demoMode, setDemoMode] = useState<RanksDemoMode>("filled");
   const [weekReset, setWeekReset] = useState<string>(() => getWeeklyResetCountdown());
+
+  const liveRankingsQuery = useRankingsQuery(gameId);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -33,12 +38,41 @@ export function RanksView() {
     return () => window.clearInterval(interval);
   }, []);
 
-  const rawEntries = demoMode === "empty" ? [] : MOCK_RANK_DATA[gameId][period];
-  const ranked = rankLeaderboardEntries(rawEntries);
+  if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
+    return (
+      <div className="mx-auto max-w-[960px] space-y-6">
+        <EmptyState
+          message="Sign in to view your friends leaderboard."
+          action={
+            <Button asChild>
+              <Link href={ROUTES.login}>Log in</Link>
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const ranked = isMockMode
+    ? rankLeaderboardEntries(demoMode === "empty" ? [] : MOCK_RANK_DATA[gameId][period])
+    : (liveRankingsQuery.data?.entries ?? []).map((entry) => ({
+        position: entry.rank,
+        uid: entry.uid,
+        nickname: entry.nickname,
+        avatar: entry.avatar,
+        wins: entry.wins,
+        totalMatches: entry.matchesPlayed,
+        winRatePercent: Math.round(entry.winRatePercent),
+        isSelf: entry.isSelf,
+      }));
+
+  const showError = isMockMode ? demoMode === "error" : liveRankingsQuery.isError;
 
   return (
     <div className="mx-auto max-w-[960px] space-y-6">
-      <MockNotice message="Mock friends leaderboard only — rankings are sample data for UI preview. Production scores and ranks are computed server-side from verified results. Global rankings are deferred." />
+      {isMockMode && (
+        <MockNotice message="Mock friends leaderboard only — rankings are sample data for UI preview. Production scores and ranks are computed server-side from verified results. Global rankings are deferred." />
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="Filter rankings by game" className="flex flex-wrap gap-2">
@@ -64,39 +98,41 @@ export function RanksView() {
           })}
         </div>
 
-        <div
-          role="group"
-          aria-label="Ranking period"
-          className="inline-flex gap-1 rounded-[var(--radius-md)] bg-bg-surface p-1"
-        >
-          {(
-            [
-              { id: "week", label: "This week" },
-              { id: "all_time", label: "All time" },
-            ] as const
-          ).map((item) => {
-            const active = period === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setPeriod(item.id)}
-                className={cn(
-                  "min-h-[40px] rounded-[var(--radius-sm)] px-3.5 text-sm font-semibold transition-colors",
-                  active
-                    ? "bg-primary text-text-on-accent"
-                    : "text-text-secondary hover:bg-bg-raised hover:text-text-primary",
-                )}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+        {isMockMode && (
+          <div
+            role="group"
+            aria-label="Ranking period"
+            className="inline-flex gap-1 rounded-[var(--radius-md)] bg-bg-surface p-1"
+          >
+            {(
+              [
+                { id: "week", label: "This week" },
+                { id: "all_time", label: "All time" },
+              ] as const
+            ).map((item) => {
+              const active = period === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setPeriod(item.id)}
+                  className={cn(
+                    "min-h-[40px] rounded-[var(--radius-sm)] px-3.5 text-sm font-semibold transition-colors",
+                    active
+                      ? "bg-primary text-text-on-accent"
+                      : "text-text-secondary hover:bg-bg-raised hover:text-text-primary",
+                  )}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {period === "week" && (
+      {(!isMockMode || period === "week") && (
         <p className="text-xs font-medium text-text-muted">
           Weeks start Monday 00:00 UTC · Resets in{" "}
           <span className="dv-mono text-text-primary" suppressHydrationWarning>
@@ -105,10 +141,15 @@ export function RanksView() {
         </p>
       )}
 
-      {demoMode === "error" ? (
+      {!isMockMode && liveRankingsQuery.isLoading ? (
+        <div className="dv-skeleton h-40 rounded-[var(--radius-xl)]" aria-busy="true" />
+      ) : showError ? (
         <ErrorState
           message="Couldn’t load friends rankings. Check your connection and try again."
-          onRetry={() => setDemoMode("filled")}
+          onRetry={() => {
+            if (isMockMode) setDemoMode("filled");
+            else void liveRankingsQuery.refetch();
+          }}
         />
       ) : ranked.length === 0 ? (
         <EmptyState
@@ -181,7 +222,7 @@ export function RanksView() {
         </section>
       )}
 
-      {env.enableDevControls && (
+      {isMockMode && env.enableDevControls && (
         <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-dashed border-border-strong bg-bg-base p-3 text-xs">
           <span className="font-semibold text-text-muted">Ranks preview state (dev only):</span>
           {(["filled", "empty", "error"] as const).map((mode) => (

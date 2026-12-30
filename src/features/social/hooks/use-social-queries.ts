@@ -16,6 +16,7 @@ import {
   fetchFriendsWithApi,
   fetchMyReportsWithApi,
   fetchNotificationsWithApi,
+  fetchPlayerProfileWithApi,
   fetchSettingsWithApi,
   markAllNotificationsReadWithApi,
   markNotificationReadWithApi,
@@ -39,6 +40,7 @@ export const SOCIAL_QUERY_KEYS = {
   notifications: (filter: "all" | "unread") => ["notifications", filter] as const,
   settings: ["settings"] as const,
   searchPlayers: (q: string) => ["players-search", q] as const,
+  playerProfile: (uid: string) => ["player-profile", uid] as const,
 };
 
 /**
@@ -67,6 +69,16 @@ export function useSearchPlayersQuery(query: string, enabled = true) {
     queryKey: SOCIAL_QUERY_KEYS.searchPlayers(trimmed),
     queryFn: () => searchPlayersWithApi(trimmed, 20),
     enabled: !isMockMode && enabled && trimmed.length >= 3,
+  });
+}
+
+export function usePlayerProfileQuery(uid: string, enabled = true) {
+  const normalized = uid.trim().toUpperCase();
+  return useQuery({
+    queryKey: SOCIAL_QUERY_KEYS.playerProfile(normalized),
+    queryFn: () => fetchPlayerProfileWithApi(normalized),
+    enabled: !isMockMode && enabled && Boolean(normalized),
+    retry: false,
   });
 }
 
@@ -111,6 +123,7 @@ function useInvalidateSocialKeys() {
     void queryClient.invalidateQueries({ queryKey: SOCIAL_QUERY_KEYS.blocked });
     void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     void queryClient.invalidateQueries({ queryKey: ["players-search"] });
+    void queryClient.invalidateQueries({ queryKey: ["player-profile"] });
   };
 }
 

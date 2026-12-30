@@ -1,19 +1,34 @@
 "use client";
 
+import Link from "next/link";
 import { Lock } from "lucide-react";
+import { EmptyState } from "@/components/shared/empty-state";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
+import { Button } from "@/components/ui/button";
 import { SwitchRow } from "@/components/ui/switch";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { SettingsShell } from "@/features/settings/components/settings-shell";
+import {
+  useSettingsQuery,
+  useUpdateSettingsMutation,
+} from "@/features/social/hooks/use-social-queries";
+import { DuoVerseApiError } from "@/lib/api/client";
+import { ROUTES } from "@/lib/constants/routes";
+import { isMockMode } from "@/lib/env";
 import { useSettingsStore } from "@/stores/use-settings-store";
 import { useUiPrefsStore } from "@/stores/use-ui-prefs-store";
 import { useToastStore } from "@/stores/use-toast-store";
 
 export function NotificationsSettingsView() {
-  const notifyRequests = useSettingsStore((s) => s.notifyRequests);
-  const notifyInvites = useSettingsStore((s) => s.notifyInvites);
-  const notifyMessages = useSettingsStore((s) => s.notifyMessages);
-  const notifyAnnouncements = useSettingsStore((s) => s.notifyAnnouncements);
+  const authQuery = useAuthSession();
+  const liveSettingsQuery = useSettingsQuery();
+  const updateSettingsMut = useUpdateSettingsMutation();
+
+  const mockRequests = useSettingsStore((s) => s.notifyRequests);
+  const mockInvites = useSettingsStore((s) => s.notifyInvites);
+  const mockMessages = useSettingsStore((s) => s.notifyMessages);
+  const mockAnnouncements = useSettingsStore((s) => s.notifyAnnouncements);
   const setNotifyRequests = useSettingsStore((s) => s.setNotifyRequests);
   const setNotifyInvites = useSettingsStore((s) => s.setNotifyInvites);
   const setNotifyMessages = useSettingsStore((s) => s.setNotifyMessages);
@@ -24,13 +39,59 @@ export function NotificationsSettingsView() {
 
   const pushToast = useToastStore((s) => s.push);
 
-  const notifySaved = (label: string) => {
-    pushToast(`${label} updated (UI-only preview)`, "success");
+  const notifyRequests = isMockMode
+    ? mockRequests
+    : (liveSettingsQuery.data?.notifyRequests ?? true);
+  const notifyInvites = isMockMode
+    ? mockInvites
+    : (liveSettingsQuery.data?.notifyInvites ?? true);
+  const notifyMessages = isMockMode
+    ? mockMessages
+    : (liveSettingsQuery.data?.notifyMessages ?? true);
+  const notifyAnnouncements = isMockMode
+    ? mockAnnouncements
+    : (liveSettingsQuery.data?.notifyAnnouncements ?? true);
+
+  const saveLivePatch = async (
+    label: string,
+    patch: {
+      notifyRequests?: boolean;
+      notifyInvites?: boolean;
+      notifyMessages?: boolean;
+      notifyAnnouncements?: boolean;
+    },
+  ) => {
+    try {
+      await updateSettingsMut.mutateAsync(patch);
+      pushToast(`${label} saved`, "success");
+    } catch (err) {
+      pushToast(
+        err instanceof DuoVerseApiError ? err.message : `Could not save ${label}.`,
+        "error",
+      );
+    }
   };
+
+  if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
+    return (
+      <SettingsShell>
+        <EmptyState
+          message="Sign in to manage notification settings."
+          action={
+            <Button asChild>
+              <Link href={ROUTES.login}>Log in</Link>
+            </Button>
+          }
+        />
+      </SettingsShell>
+    );
+  }
 
   return (
     <SettingsShell>
-      <MockNotice message="UI-only notification preferences — push delivery is not connected yet, and 30-day notification retention is a future backend policy." />
+      {isMockMode && (
+        <MockNotice message="UI-only notification preferences — push delivery is not connected yet, and 30-day notification retention is a future backend policy." />
+      )}
 
       <section
         aria-labelledby="notif-types-heading"
@@ -43,8 +104,12 @@ export function NotificationsSettingsView() {
             description="Show incoming friend and Duo partner requests."
             checked={notifyRequests}
             onCheckedChange={(val) => {
-              setNotifyRequests(val);
-              notifySaved("Request alerts");
+              if (isMockMode) {
+                setNotifyRequests(val);
+                pushToast("Request alerts updated (UI-only preview)", "success");
+              } else {
+                void saveLivePatch("Request alerts", { notifyRequests: val });
+              }
             }}
           />
 
@@ -53,18 +118,26 @@ export function NotificationsSettingsView() {
             description="Show room invites and rematch banners from friends."
             checked={notifyInvites}
             onCheckedChange={(val) => {
-              setNotifyInvites(val);
-              notifySaved("Game invite alerts");
+              if (isMockMode) {
+                setNotifyInvites(val);
+                pushToast("Game invite alerts updated (UI-only preview)", "success");
+              } else {
+                void saveLivePatch("Game invite alerts", { notifyInvites: val });
+              }
             }}
           />
 
           <SwitchRow
             title="Direct messages"
-            description="Alert when you receive a new 1:1 message (chat ships in Milestone 8)."
+            description="Alert when you receive a new 1:1 message."
             checked={notifyMessages}
             onCheckedChange={(val) => {
-              setNotifyMessages(val);
-              notifySaved("Message alerts");
+              if (isMockMode) {
+                setNotifyMessages(val);
+                pushToast("Message alerts updated (UI-only preview)", "success");
+              } else {
+                void saveLivePatch("Message alerts", { notifyMessages: val });
+              }
             }}
           />
 
@@ -73,8 +146,12 @@ export function NotificationsSettingsView() {
             description="Release notes, maintenance windows, and new game updates."
             checked={notifyAnnouncements}
             onCheckedChange={(val) => {
-              setNotifyAnnouncements(val);
-              notifySaved("Announcement alerts");
+              if (isMockMode) {
+                setNotifyAnnouncements(val);
+                pushToast("Announcement alerts updated (UI-only preview)", "success");
+              } else {
+                void saveLivePatch("Announcement alerts", { notifyAnnouncements: val });
+              }
             }}
           />
 
@@ -91,7 +168,6 @@ export function NotificationsSettingsView() {
         </div>
       </section>
 
-      {/* Locked-ON safety / moderation notices */}
       <section
         aria-labelledby="notif-locked-heading"
         className="rounded-[var(--radius-lg)] border border-border-subtle bg-bg-raised p-5"

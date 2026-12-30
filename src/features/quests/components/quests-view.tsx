@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Check, Gamepad2, Trophy, Users } from "lucide-react";
+import { EmptyState } from "@/components/shared/empty-state";
 import { ErrorState } from "@/components/shared/error-state";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
 import { XpBar } from "@/components/shared/xp-bar";
 import { Button } from "@/components/ui/button";
-import { env } from "@/lib/env";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
+import { useDailyQuestsQuery } from "@/features/realtime/hooks/use-games-queries";
+import { env, isMockMode } from "@/lib/env";
 import { ROUTES } from "@/lib/constants/routes";
 import { getUtcResetCountdown } from "@/lib/utils/utc-reset";
 import { MOCK_QUESTS_NEW, MOCK_QUESTS_RETURNING } from "@/mocks/fixtures/home";
@@ -25,8 +28,11 @@ const QUEST_ICONS: Record<QuestIconKey, typeof Gamepad2> = {
 };
 
 export function QuestsView() {
-  const level = useMockAccountStore((s) => s.level);
-  const xp = useMockAccountStore((s) => s.xp);
+  const authQuery = useAuthSession();
+  const liveQuestsQuery = useDailyQuestsQuery();
+
+  const mockLevel = useMockAccountStore((s) => s.level);
+  const mockXp = useMockAccountStore((s) => s.xp);
   const [countdown, setCountdown] = useState<string>(() => getUtcResetCountdown());
   const [demoMode, setDemoMode] = useState<QuestDemoMode>("returning");
 
@@ -37,12 +43,31 @@ export function QuestsView() {
     return () => window.clearInterval(interval);
   }, []);
 
-  const quests: QuestItem[] =
-    demoMode === "new"
+  if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
+    return (
+      <div className="mx-auto max-w-[900px] space-y-6">
+        <EmptyState
+          message="Sign in to track your daily quests and XP progress."
+          action={
+            <Button asChild>
+              <Link href={ROUTES.login}>Log in</Link>
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const level = isMockMode ? mockLevel : (authQuery.data?.user?.level ?? 1);
+  const xp = isMockMode ? mockXp : (authQuery.data?.user?.xp ?? 0);
+
+  const quests: QuestItem[] = isMockMode
+    ? demoMode === "new"
       ? MOCK_QUESTS_NEW
       : demoMode === "completed"
         ? MOCK_QUESTS_RETURNING.map((q) => ({ ...q, progress: q.target }))
-        : MOCK_QUESTS_RETURNING;
+        : MOCK_QUESTS_RETURNING
+    : (liveQuestsQuery.data?.quests ?? []);
 
   const totalXp = quests.reduce((sum, q) => sum + q.xpReward, 0);
   const earnedXp = quests.reduce(
@@ -50,10 +75,13 @@ export function QuestsView() {
     0,
   );
   const completedCount = quests.filter((q) => q.progress >= q.target).length;
+  const showError = isMockMode ? demoMode === "error" : liveQuestsQuery.isError;
 
   return (
     <div className="mx-auto max-w-[900px] space-y-6">
-      <MockNotice message="Mock quest progress only — daily quests reset at 00:00 UTC. XP rewards shown here are simulated previews (no Coins, payments, or persistent rewards). In production, the backend server is authoritative over quest progress, UTC reset cutoffs, and XP grants (future GET /quests boundary)." />
+      {isMockMode && (
+        <MockNotice message="Mock quest progress only — daily quests reset at 00:00 UTC. XP rewards shown here are simulated previews (no Coins, payments, or persistent rewards)." />
+      )}
 
       <section className="rounded-[var(--radius-xl)] bg-bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -75,7 +103,7 @@ export function QuestsView() {
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4 text-sm">
           <span className="text-text-secondary">
-            Preview XP earned today:{" "}
+            XP earned today:{" "}
             <b className="dv-mono text-text-primary">
               {earnedXp} / {totalXp} XP
             </b>
@@ -89,11 +117,18 @@ export function QuestsView() {
       <section aria-labelledby="quests-list-heading" className="space-y-3">
         <SectionHeader id="quests-list-heading" title="Today’s quests" />
 
-        {demoMode === "error" ? (
+        {!isMockMode && liveQuestsQuery.isLoading ? (
+          <div className="dv-skeleton h-28 rounded-[var(--radius-lg)]" aria-busy="true" />
+        ) : showError ? (
           <ErrorState
             message="Couldn’t load today’s quests. Check your connection and try again."
-            onRetry={() => setDemoMode("returning")}
+            onRetry={() => {
+              if (isMockMode) setDemoMode("returning");
+              else void liveQuestsQuery.refetch();
+            }}
           />
+        ) : quests.length === 0 ? (
+          <EmptyState message="No daily quests available right now. Check back after 00:00 UTC." />
         ) : (
           <div className="space-y-3">
             {quests.map((quest) => {
@@ -133,7 +168,7 @@ export function QuestsView() {
                             : "bg-bg-raised text-text-primary",
                         )}
                       >
-                        {done ? `Claimed · +${quest.xpReward} XP` : `+${quest.xpReward} XP`}
+                        {done ? `Completed · +${quest.xpReward} XP` : `+${quest.xpReward} XP`}
                       </span>
                     </div>
 
@@ -155,7 +190,7 @@ export function QuestsView() {
                     </div>
 
                     <div className="mt-1.5 flex items-center justify-between text-xs font-medium text-text-muted">
-                      <span>{done ? "Done (simulated)" : `${quest.progress} of ${quest.target}`}</span>
+                      <span>{done ? "Done" : `${quest.progress} of ${quest.target}`}</span>
                       <span>Resets 00:00 UTC</span>
                     </div>
                   </div>
@@ -166,7 +201,7 @@ export function QuestsView() {
         )}
       </section>
 
-      {env.enableDevControls && (
+      {isMockMode && env.enableDevControls && (
         <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-dashed border-border-strong bg-bg-base p-3 text-xs">
           <span className="font-semibold text-text-muted">Quest preview state (dev only):</span>
           {(["returning", "new", "completed", "error"] as const).map((mode) => (

@@ -1,10 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
+import { EmptyState } from "@/components/shared/empty-state";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
+import { Button } from "@/components/ui/button";
 import { SwitchRow } from "@/components/ui/switch";
+import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import { SettingsShell } from "@/features/settings/components/settings-shell";
+import {
+  useSettingsQuery,
+  useUpdateSettingsMutation,
+} from "@/features/social/hooks/use-social-queries";
+import { DuoVerseApiError } from "@/lib/api/client";
+import { ROUTES } from "@/lib/constants/routes";
+import { isMockMode } from "@/lib/env";
 import {
   useSettingsStore,
   type FriendRequestPolicy,
@@ -13,10 +24,14 @@ import { useToastStore } from "@/stores/use-toast-store";
 import { cn } from "@/lib/utils/cn";
 
 export function PrivacySettingsView() {
-  const findableByNickname = useSettingsStore((s) => s.findableByNickname);
-  const friendRequestPolicy = useSettingsStore((s) => s.friendRequestPolicy);
-  const showOnlineStatus = useSettingsStore((s) => s.showOnlineStatus);
-  const readReceipts = useSettingsStore((s) => s.readReceipts);
+  const authQuery = useAuthSession();
+  const liveSettingsQuery = useSettingsQuery();
+  const updateSettingsMut = useUpdateSettingsMutation();
+
+  const mockFindable = useSettingsStore((s) => s.findableByNickname);
+  const mockPolicy = useSettingsStore((s) => s.friendRequestPolicy);
+  const mockOnline = useSettingsStore((s) => s.showOnlineStatus);
+  const mockReadReceipts = useSettingsStore((s) => s.readReceipts);
 
   const setFindableByNickname = useSettingsStore((s) => s.setFindableByNickname);
   const setFriendRequestPolicy = useSettingsStore((s) => s.setFriendRequestPolicy);
@@ -25,8 +40,37 @@ export function PrivacySettingsView() {
 
   const pushToast = useToastStore((s) => s.push);
 
-  const notifySaved = (label: string) => {
-    pushToast(`${label} updated (UI-only preview)`, "success");
+  const findableByNickname = isMockMode
+    ? mockFindable
+    : (liveSettingsQuery.data?.findableByNickname ?? true);
+  const friendRequestPolicy: FriendRequestPolicy = isMockMode
+    ? mockPolicy
+    : (liveSettingsQuery.data?.friendRequestPolicy ?? "everyone");
+  const showOnlineStatus = isMockMode
+    ? mockOnline
+    : (liveSettingsQuery.data?.showOnlineStatus ?? true);
+  const readReceipts = isMockMode
+    ? mockReadReceipts
+    : (liveSettingsQuery.data?.readReceipts ?? true);
+
+  const saveLivePatch = async (
+    label: string,
+    patch: {
+      findableByNickname?: boolean;
+      friendRequestPolicy?: FriendRequestPolicy;
+      showOnlineStatus?: boolean;
+      readReceipts?: boolean;
+    },
+  ) => {
+    try {
+      await updateSettingsMut.mutateAsync(patch);
+      pushToast(`${label} saved`, "success");
+    } catch (err) {
+      pushToast(
+        err instanceof DuoVerseApiError ? err.message : `Could not save ${label}.`,
+        "error",
+      );
+    }
   };
 
   const policies: { value: FriendRequestPolicy; label: string; description: string }[] = [
@@ -42,9 +86,26 @@ export function PrivacySettingsView() {
     },
   ];
 
+  if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
+    return (
+      <SettingsShell>
+        <EmptyState
+          message="Sign in to manage your privacy settings."
+          action={
+            <Button asChild>
+              <Link href={ROUTES.login}>Log in</Link>
+            </Button>
+          }
+        />
+      </SettingsShell>
+    );
+  }
+
   return (
     <SettingsShell>
-      <MockNotice message="UI-only privacy preview — toggles apply to ephemeral local state only. Real player discovery, online presence filtering, and read-receipt enforcement must be enforced server-side." />
+      {isMockMode && (
+        <MockNotice message="UI-only privacy preview — toggles apply to ephemeral local state only. Real player discovery, online presence filtering, and read-receipt enforcement must be enforced server-side." />
+      )}
 
       <section
         aria-labelledby="privacy-discovery-heading"
@@ -56,33 +117,45 @@ export function PrivacySettingsView() {
           <SwitchRow
             title="Findable by nickname"
             description="Let other players search for you by nickname in Find Friends. Your exact player ID can still be shared directly."
-            badge="Preview"
+            badge={isMockMode ? "Preview" : undefined}
             checked={findableByNickname}
             onCheckedChange={(val) => {
-              setFindableByNickname(val);
-              notifySaved("Nickname discovery");
+              if (isMockMode) {
+                setFindableByNickname(val);
+                pushToast("Nickname discovery updated (UI-only preview)", "success");
+              } else {
+                void saveLivePatch("Nickname discovery", { findableByNickname: val });
+              }
             }}
           />
 
           <SwitchRow
             title="Show online status"
             description="Display when you are online, in a party, or playing a match to friends."
-            badge="Preview"
+            badge={isMockMode ? "Preview" : undefined}
             checked={showOnlineStatus}
             onCheckedChange={(val) => {
-              setShowOnlineStatus(val);
-              notifySaved("Online status");
+              if (isMockMode) {
+                setShowOnlineStatus(val);
+                pushToast("Online status updated (UI-only preview)", "success");
+              } else {
+                void saveLivePatch("Online status", { showOnlineStatus: val });
+              }
             }}
           />
 
           <SwitchRow
             title="Read receipts"
-            description="Let friends see when you have read their 1:1 messages once chat ships."
-            badge="Preview"
+            description="Let friends see when you have read their 1:1 messages (mutual privacy applies)."
+            badge={isMockMode ? "Preview" : undefined}
             checked={readReceipts}
             onCheckedChange={(val) => {
-              setReadReceipts(val);
-              notifySaved("Read receipts");
+              if (isMockMode) {
+                setReadReceipts(val);
+                pushToast("Read receipts updated (UI-only preview)", "success");
+              } else {
+                void saveLivePatch("Read receipts", { readReceipts: val });
+              }
             }}
           />
         </div>
@@ -103,8 +176,12 @@ export function PrivacySettingsView() {
                 role="radio"
                 aria-checked={selected}
                 onClick={() => {
-                  setFriendRequestPolicy(option.value);
-                  notifySaved("Friend request policy");
+                  if (isMockMode) {
+                    setFriendRequestPolicy(option.value);
+                    pushToast("Friend request policy updated (UI-only preview)", "success");
+                  } else {
+                    void saveLivePatch("Friend request policy", { friendRequestPolicy: option.value });
+                  }
                 }}
                 className={cn(
                   "min-h-[64px] rounded-[var(--radius-md)] border p-4 text-left transition-colors motion-reduce:transition-none",
@@ -123,7 +200,6 @@ export function PrivacySettingsView() {
         </div>
       </section>
 
-      {/* Clear separation between UI previews and server-enforced security rules */}
       <section
         aria-labelledby="privacy-enforced-heading"
         className="rounded-[var(--radius-lg)] border border-border-subtle bg-bg-raised p-5"
