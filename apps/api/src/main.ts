@@ -6,6 +6,7 @@ import helmet from "helmet";
 import { AppModule } from "./app.module";
 import { RealtimeInfraStatusService } from "./cache/realtime-infra-status.service";
 import { applyBoundedJsonBodyParser } from "./common/body-limit.middleware";
+import { createCorsOriginCallback } from "./common/cors-origin";
 import { GlobalExceptionFilter } from "./common/global-exception.filter";
 import { APP_ENV } from "./config/config.module";
 import type { AppEnv } from "./config/env.schema";
@@ -35,21 +36,10 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
-  // Strict CORS Origin allowlist (credentials enabled for future HttpOnly cookie sessions in M10).
+  // Strict CORS Origin allowlist (credentials enabled for HttpOnly cookie sessions).
   const allowedOrigins = new Set(env.ALLOWED_ORIGINS);
   app.enableCors({
-    origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-      // Allow same-origin / server-to-server health probes with no Origin header.
-      if (!origin) {
-        callback(null, true);
-        return;
-      }
-      if (allowedOrigins.has(origin)) {
-        callback(null, true);
-        return;
-      }
-      callback(new Error("Origin not allowed by CORS policy."), false);
-    },
+    origin: createCorsOriginCallback(allowedOrigins),
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "X-Request-Id", "X-CSRF-Token"],
