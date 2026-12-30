@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Download, Loader2, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, Loader2, LogOut, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { MockNotice } from "@/components/shared/mock-notice";
 import { SectionHeader } from "@/components/shared/section-header";
 import { PasswordField, TextField } from "@/components/shared/text-field";
 import { Button } from "@/components/ui/button";
+import { useLogout } from "@/features/auth/hooks/use-logout";
 import { SettingsShell } from "@/features/settings/components/settings-shell";
+import { isMockMode } from "@/lib/env";
 import { useMockAccountStore } from "@/stores/use-mock-account-store";
 import { useSettingsStore } from "@/stores/use-settings-store";
 import { useToastStore } from "@/stores/use-toast-store";
@@ -27,6 +29,7 @@ export function AccountSettingsView() {
   const cancelMockDeletion = useSettingsStore((s) => s.cancelMockDeletion);
 
   const pushToast = useToastStore((s) => s.push);
+  const { logout, isLoggingOut } = useLogout();
 
   // Change email mock state
   const [newEmail, setNewEmail] = useState(email);
@@ -130,6 +133,24 @@ export function AccountSettingsView() {
 
   return (
     <SettingsShell>
+      {!isMockMode && (
+        <section
+          aria-labelledby="account-session-heading"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-lg)] bg-bg-surface p-5 sm:p-6"
+        >
+          <div>
+            <SectionHeader id="account-session-heading" title="Session" />
+            <p className="text-sm text-text-secondary">
+              Sign out from this browser and end your active voice and realtime session.
+            </p>
+          </div>
+          <Button variant="secondary" loading={isLoggingOut} onClick={() => void logout()}>
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            Log out
+          </Button>
+        </section>
+      )}
+
       <MockNotice message="Mock account lifecycle only — real email verification, password hashing, data archive exports, and account deletion require the backend service and are NOT active in Milestone 6." />
 
       {/* Email section */}
