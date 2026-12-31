@@ -59,7 +59,12 @@ export class RoomsController {
         message: "Unsupported or invalid game.",
       });
     }
-    return this.rooms.createRoom(req.auth!.user.uid, parsed.data.gameId);
+    return this.rooms.createRoom(
+      req.auth!.user.uid,
+      parsed.data.gameId,
+      undefined,
+      parsed.data.botDifficulty,
+    );
   }
 
   @Get(":code")

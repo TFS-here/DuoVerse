@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, ViewTransition } from "react";
-import { ArrowLeft, Hash, Loader2, Plus, Search, X } from "lucide-react";
-import type { MatchmakingQueueStatusDTO } from "@duoverse/contracts";
+import { ArrowLeft, Bot, Hash, Loader2, Plus, Search, X } from "lucide-react";
+import type { BotDifficulty, MatchmakingQueueStatusDTO } from "@duoverse/contracts";
+import { BOT_XP_REWARDS, DAILY_BOT_XP_CAP } from "@duoverse/game-engines";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { CountUp } from "@/components/shared/count-up";
 import { GameOrbitPreview3DDynamic } from "@/components/shared/dynamic-3d";
@@ -29,6 +30,13 @@ import { useRealtimeStore } from "@/stores/use-realtime-store";
 import { useRoomSessionStore } from "@/stores/use-room-session-store";
 import { useToastStore } from "@/stores/use-toast-store";
 import type { GameId } from "@/types";
+import { cn } from "@/lib/utils/cn";
+
+const BOT_DIFFICULTIES: readonly { id: BotDifficulty; label: string }[] = [
+  { id: "easy", label: "Easy" },
+  { id: "medium", label: "Medium" },
+  { id: "hard", label: "Hard" },
+];
 
 interface GameDetailViewProps {
   gameId: string;
@@ -51,7 +59,10 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
   const liveHistoryQuery = useMatchHistoryQuery({ limit: 50 });
 
   const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
+  const [confirmBotReplaceOpen, setConfirmBotReplaceOpen] = useState(false);
   const [queueBusy, setQueueBusy] = useState(false);
+  const [botBusy, setBotBusy] = useState(false);
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>("medium");
 
   // Auto-navigate when Socket.IO matchmaking pairs us with an opponent.
   useEffect(() => {
@@ -147,28 +158,41 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
     }
   };
 
-  const startNewRoom = async () => {
+  const startNewRoom = async (selectedBotDifficulty?: BotDifficulty) => {
     const typedGameId = game.id as GameId;
     if (isMockMode) {
       const code = generatePreviewRoomCode();
       setActiveRoom({ code, gameId: typedGameId });
       leaveRoom();
-      initRoom(code, typedGameId);
-      pushToast(`${game.name} room ${code} created (mock preview)`, "success");
+      initRoom(code, typedGameId, selectedBotDifficulty);
+      pushToast(
+        selectedBotDifficulty
+          ? `${game.name} vs DuoBot (${selectedBotDifficulty}) started (mock preview)`
+          : `${game.name} room ${code} created (mock preview)`,
+        "success",
+      );
       router.push(ROUTES.room(code));
       return;
     }
+    if (selectedBotDifficulty) setBotBusy(true);
     try {
-      const room = await createLiveRoom(typedGameId);
+      const room = await createLiveRoom(typedGameId, selectedBotDifficulty);
       useRealtimeStore.getState().applyRoomState(room);
       setActiveRoom({ code: room.code, gameId: room.gameId });
-      pushToast(`${game.name} room ${room.code} created`, "success");
+      pushToast(
+        selectedBotDifficulty
+          ? `${game.name} vs DuoBot (${selectedBotDifficulty}) ready`
+          : `${game.name} room ${room.code} created`,
+        "success",
+      );
       router.push(ROUTES.room(room.code));
     } catch (err) {
       pushToast(
         err instanceof DuoVerseApiError ? err.message : "Could not create room.",
         "error",
       );
+    } finally {
+      if (selectedBotDifficulty) setBotBusy(false);
     }
   };
 
@@ -179,6 +203,16 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
     }
     void startNewRoom();
   };
+
+  const handlePlayVsBot = () => {
+    if (activeRoom) {
+      setConfirmBotReplaceOpen(true);
+      return;
+    }
+    void startNewRoom(botDifficulty);
+  };
+
+  const botReward = BOT_XP_REWARDS[botDifficulty];
 
   return (
     <div className="mx-auto max-w-[1000px] space-y-6">
@@ -250,6 +284,57 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
               Join with code
             </Button>
           </div>
+
+          <div className="mt-4 rounded-[var(--radius-lg)] border border-border-subtle bg-bg-raised/70 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">
+                <Bot className="h-4 w-4 text-primary" aria-hidden="true" />
+                <span>Practice &amp; level up vs DuoBot</span>
+              </div>
+              <span className="dv-mono text-[11px] text-text-muted">
+                +{botReward.win} win · +{botReward.draw} draw · +{botReward.loss} loss XP
+              </span>
+            </div>
+
+            <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div
+                role="group"
+                aria-label="Bot difficulty"
+                className="inline-flex w-full rounded-[var(--radius-sm)] border border-border-subtle bg-bg-surface p-0.5 sm:w-auto"
+              >
+                {BOT_DIFFICULTIES.map((diff) => (
+                  <button
+                    key={diff.id}
+                    type="button"
+                    aria-pressed={botDifficulty === diff.id}
+                    onClick={() => setBotDifficulty(diff.id)}
+                    className={cn(
+                      "min-h-[36px] flex-1 rounded-[6px] px-3 text-xs font-semibold transition-colors sm:flex-none",
+                      botDifficulty === diff.id
+                        ? "bg-[var(--cta-bg)] text-text-on-accent"
+                        : "text-text-secondary hover:text-text-primary",
+                    )}
+                  >
+                    {diff.label}
+                  </button>
+                ))}
+              </div>
+
+              <Button
+                size="sm"
+                variant="secondary"
+                className="w-full sm:w-auto"
+                loading={botBusy}
+                onClick={handlePlayVsBot}
+              >
+                <Bot className="h-4 w-4" aria-hidden="true" />
+                Play vs Bot
+              </Button>
+            </div>
+            <p className="mt-2 text-[11px] leading-4 text-text-muted">
+              Up to {DAILY_BOT_XP_CAP} XP/UTC day from bot matches. Rankings remain PvP-only.
+            </p>
+          </div>
         </div>
       </section>
 
@@ -306,9 +391,22 @@ export function GameDetailView({ gameId }: GameDetailViewProps) {
         cancelLabel="Stay in room"
         onConfirm={() => {
           setConfirmReplaceOpen(false);
-          startNewRoom();
+          void startNewRoom();
         }}
         onCancel={() => setConfirmReplaceOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmBotReplaceOpen}
+        title="Leave your current room?"
+        description={`You’re currently in room ${activeRoom?.code ?? ""}. Starting a bot match leaves it.`}
+        confirmLabel="Leave and play bot"
+        cancelLabel="Stay in room"
+        onConfirm={() => {
+          setConfirmBotReplaceOpen(false);
+          void startNewRoom(botDifficulty);
+        }}
+        onCancel={() => setConfirmBotReplaceOpen(false)}
       />
     </div>
   );

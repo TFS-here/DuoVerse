@@ -55,6 +55,7 @@ local ALLOWED_TYPES = {
   turn_timeout = true,
   memory_mismatch = true,
   disconnect_grace = true,
+  bot_move = true,
 }
 
 local function key_type_is(key, expected)

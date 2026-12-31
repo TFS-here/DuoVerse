@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { HttpStatus, Inject, Injectable, Optional } from "@nestjs/common";
 import {
+  BOT_AVATAR_CONFIG,
+  BOT_DISPLAY_NAMES,
+  BOT_PLAYER_UID,
   ROOM_PRESET_PHRASE_MAP,
+  type BotDifficulty,
   type GameId,
   type MatchActionCommandDTO,
   type MatchEndedEventDTO,
@@ -18,6 +22,7 @@ import { SOCIAL_REPOSITORY } from "../social/social.constants";
 import type { SocialRepository, SocialUserRecord } from "../social/social.types";
 import { MatchEngineService } from "./match-engine.service";
 import {
+  BOT_MOVE_DELAY_MS,
   buildEmbeddedIdempotencyKey,
   computeActionFingerprint,
   COUNTDOWN_MS,
@@ -259,7 +264,18 @@ export class RoomsService {
     this.throwForUnexpectedCasFailure(cas.status);
   }
 
-  async createRoom(hostUid: string, gameId: GameId, now = new Date()): Promise<RoomStateDTO> {
+  private isBotsTurn(room: ServerRoomRecord): boolean {
+    if (!room.botDifficulty || !room.match) return false;
+    const seat = room.match.engine.state.turn;
+    return room.slots[seat - 1]?.player.uid === BOT_PLAYER_UID;
+  }
+
+  async createRoom(
+    hostUid: string,
+    gameId: GameId,
+    now = new Date(),
+    botDifficulty?: BotDifficulty,
+  ): Promise<RoomStateDTO> {
     const existingCode = await this.kv.getUserActiveRoom(hostUid);
     if (existingCode) {
       const existing = await this.kv.getRoom(existingCode);
@@ -287,6 +303,21 @@ export class RoomsService {
     }
 
     const iso = now.toISOString();
+    const botSlot: ServerRoomSlot | null = botDifficulty
+      ? {
+          player: {
+            uid: BOT_PLAYER_UID,
+            nickname: BOT_DISPLAY_NAMES[botDifficulty],
+            avatar: { ...BOT_AVATAR_CONFIG },
+            level: 1,
+          },
+          ready: true,
+          connected: true,
+          wantsRematch: true,
+          disconnectedAtIso: null,
+        }
+      : null;
+
     const writeSoloRoom = (initialVoiceStatus: "open" | "revoked") =>
       this.allocateRoom((code) => ({
         code,
@@ -295,7 +326,8 @@ export class RoomsService {
         version: 1,
         status: "waiting",
         voiceEpoch: 1,
-        voiceStatus: initialVoiceStatus,
+        voiceStatus: botDifficulty ? "revoked" : initialVoiceStatus,
+        ...(botDifficulty ? { botDifficulty } : {}),
         slots: [
           {
             player: toSlotPlayer(host),
@@ -304,7 +336,7 @@ export class RoomsService {
             wantsRematch: false,
             disconnectedAtIso: null,
           },
-          null,
+          botSlot,
         ],
         match: null,
         deadlineIso: null,
@@ -615,8 +647,8 @@ export class RoomsService {
     room.deadlineIso = null;
     for (const s of room.slots) {
       if (s) {
-        s.ready = false;
-        s.wantsRematch = false;
+        s.ready = s.player.uid === BOT_PLAYER_UID;
+        s.wantsRematch = s.player.uid === BOT_PLAYER_UID;
       }
     }
     this.bump(room, now);
@@ -713,12 +745,15 @@ export class RoomsService {
     room.status = "playing";
     room.deadlineIso = room.match.turnDeadlineIso;
     for (const s of room.slots) {
-      if (s) s.wantsRematch = false;
+      if (s) s.wantsRematch = s.player.uid === BOT_PLAYER_UID;
     }
     this.bump(room, now);
     const startTimerOps: CasTimerOp[] = [
       { op: "cancel", type: "countdown" },
       this.buildScheduleOp(room, "turn_timeout", TURN_DURATION_MS[room.gameId] + 250, now),
+      ...(this.isBotsTurn(room)
+        ? [this.buildScheduleOp(room, "bot_move", BOT_MOVE_DELAY_MS, now)]
+        : [{ op: "cancel" as const, type: "bot_move" as const }]),
     ];
     this.applyTimerIntents(room, startTimerOps);
     const cas = await this.kv.casSaveRoom({
@@ -797,13 +832,20 @@ export class RoomsService {
       ? [
           { op: "cancel", type: "turn_timeout" },
           { op: "cancel", type: "memory_mismatch" },
+          { op: "cancel", type: "bot_move" },
         ]
       : applied.needsMismatchTimer
         ? [
             { op: "cancel", type: "turn_timeout" },
+            { op: "cancel", type: "bot_move" },
             this.buildScheduleOp(room, "memory_mismatch", MEMORY_MISMATCH_MS, now),
           ]
-        : [this.buildScheduleOp(room, "turn_timeout", TURN_DURATION_MS[room.gameId] + 250, now)];
+        : [
+            this.buildScheduleOp(room, "turn_timeout", TURN_DURATION_MS[room.gameId] + 250, now),
+            ...(this.isBotsTurn(room)
+              ? [this.buildScheduleOp(room, "bot_move", BOT_MOVE_DELAY_MS, now)]
+              : [{ op: "cancel" as const, type: "bot_move" as const }]),
+          ];
     this.applyTimerIntents(room, actionTimerOps);
 
     const ackPayload = JSON.stringify({ version: room.version });
@@ -886,6 +928,9 @@ export class RoomsService {
     const mmTimerOps: CasTimerOp[] = [
       { op: "cancel", type: "memory_mismatch" },
       this.buildScheduleOp(room, "turn_timeout", TURN_DURATION_MS[room.gameId] + 250, now),
+      ...(this.isBotsTurn(room)
+        ? [this.buildScheduleOp(room, "bot_move", BOT_MOVE_DELAY_MS, now)]
+        : [{ op: "cancel" as const, type: "bot_move" as const }]),
     ];
     this.applyTimerIntents(room, mmTimerOps);
 
@@ -930,13 +975,20 @@ export class RoomsService {
       ? [
           { op: "cancel", type: "turn_timeout" },
           { op: "cancel", type: "memory_mismatch" },
+          { op: "cancel", type: "bot_move" },
         ]
       : needsMismatchTimer
         ? [
             { op: "cancel", type: "turn_timeout" },
+            { op: "cancel", type: "bot_move" },
             this.buildScheduleOp(room, "memory_mismatch", MEMORY_MISMATCH_MS, now),
           ]
-        : [this.buildScheduleOp(room, "turn_timeout", TURN_DURATION_MS[room.gameId] + 250, now)];
+        : [
+            this.buildScheduleOp(room, "turn_timeout", TURN_DURATION_MS[room.gameId] + 250, now),
+            ...(this.isBotsTurn(room)
+              ? [this.buildScheduleOp(room, "bot_move", BOT_MOVE_DELAY_MS, now)]
+              : [{ op: "cancel" as const, type: "bot_move" as const }]),
+          ];
 
     this.applyTimerIntents(room, timeoutTimerOps);
 
@@ -960,6 +1012,72 @@ export class RoomsService {
       room,
       dto: this.matchEngine.projectRoomState(room),
       needsMismatchTimer,
+      endedEvents,
+    };
+  }
+
+  /** Executes a scheduled server-authoritative DuoBot turn via CAS + distributed timer ops. */
+  async executeBotMove(
+    code: string,
+    expectedVersion?: number,
+    now = new Date(),
+  ): Promise<RoomActionOutcome | null> {
+    const room = await this.kv.getRoom(code);
+    if (!room || !room.botDifficulty || room.status !== "playing" || !room.match) return null;
+    if (expectedVersion !== undefined && room.version !== expectedVersion) return null;
+    if (!this.isBotsTurn(room)) return null;
+
+    const readVersion = room.version;
+    const applied = this.matchEngine.applyBotMove(room, now);
+    if (!applied) return null;
+
+    room.match = applied.match;
+    room.deadlineIso = applied.ended ? null : applied.match.turnDeadlineIso;
+    if (applied.ended) {
+      room.status = "result";
+    }
+    this.bump(room, now);
+
+    const botTimerOps: CasTimerOp[] = applied.ended
+      ? [
+          { op: "cancel", type: "turn_timeout" },
+          { op: "cancel", type: "memory_mismatch" },
+          { op: "cancel", type: "bot_move" },
+        ]
+      : applied.needsMismatchTimer
+        ? [
+            { op: "cancel", type: "turn_timeout" },
+            { op: "cancel", type: "bot_move" },
+            this.buildScheduleOp(room, "memory_mismatch", MEMORY_MISMATCH_MS, now),
+          ]
+        : [
+            this.buildScheduleOp(room, "turn_timeout", TURN_DURATION_MS[room.gameId] + 250, now),
+            ...(this.isBotsTurn(room)
+              ? [this.buildScheduleOp(room, "bot_move", BOT_MOVE_DELAY_MS, now)]
+              : [{ op: "cancel" as const, type: "bot_move" as const }]),
+          ];
+    this.applyTimerIntents(room, botTimerOps);
+
+    const cas = await this.kv.casSaveRoom({
+      code,
+      expectedVersion: readVersion,
+      nextRoom: room,
+      ttlSeconds: ROOM_TTL_SECONDS,
+      nowMs: now.getTime(),
+      maxBytes: MAX_GAMEPLAY_ROOM_RECORD_BYTES,
+      timerOps: botTimerOps,
+    });
+    if (cas.status !== "ok" && cas.status !== "ok_index_degraded") return null;
+
+    let endedEvents: Array<{ uid: string; event: MatchEndedEventDTO }> | undefined;
+    if (applied.ended) {
+      endedEvents = await this.finalizeRoomMatch(room, now);
+    }
+
+    return {
+      room,
+      dto: this.matchEngine.projectRoomState(room),
+      needsMismatchTimer: applied.needsMismatchTimer,
       endedEvents,
     };
   }
@@ -1062,7 +1180,7 @@ export class RoomsService {
       }
 
       room.slots[idx] = null;
-      const remaining = room.slots.find((s) => s !== null);
+      const remaining = room.slots.find((s) => s !== null && s.player.uid !== BOT_PLAYER_UID);
       const deleteRoom = !remaining;
 
       if (!deleteRoom && remaining) {
@@ -1083,11 +1201,12 @@ export class RoomsService {
         { op: "cancel", type: "turn_timeout" },
         { op: "cancel", type: "memory_mismatch" },
         { op: "cancel", type: "disconnect_grace" },
+        { op: "cancel", type: "bot_move" },
       ];
       this.applyTimerIntents(room, leaveTimerOps);
       const preLeaveSeatedUids = preLeaveSnapshot.slots
         .map((s) => s?.player.uid)
-        .filter((u): u is string => Boolean(u));
+        .filter((u): u is string => Boolean(u) && u !== BOT_PLAYER_UID);
       const closeRoomIntent: RoomVoiceRevocationIntent | undefined = deleteRoom
         ? {
             intentId: randomUUID(),
@@ -1213,6 +1332,7 @@ export class RoomsService {
       { op: "cancel", type: "disconnect_grace" },
       { op: "cancel", type: "turn_timeout" },
       { op: "cancel", type: "memory_mismatch" },
+      { op: "cancel", type: "bot_move" },
     ];
     this.applyTimerIntents(room, expireOps);
     const cas = await this.kv.casSaveRoom({
@@ -1270,7 +1390,11 @@ export class RoomsService {
       });
     }
     const peerSlot = room.slots.find((s) => s && s.player.uid !== actorUid);
-    if (peerSlot && (await this.socialRepo.isBlockedEitherWay(actorUid, peerSlot.player.uid))) {
+    if (
+      peerSlot &&
+      peerSlot.player.uid !== BOT_PLAYER_UID &&
+      (await this.socialRepo.isBlockedEitherWay(actorUid, peerSlot.player.uid))
+    ) {
       throw new ApiException({
         status: HttpStatus.FORBIDDEN,
         code: "FORBIDDEN_ROLE",
@@ -1303,6 +1427,13 @@ export class RoomsService {
       });
     }
     const room = await this.requireSeatedRoom(inviterUid, roomCode);
+    if (room.botDifficulty) {
+      throw new ApiException({
+        status: HttpStatus.CONFLICT,
+        code: "INVALID_STATE_TRANSITION",
+        message: "You can't invite players into a bot match.",
+      });
+    }
     const target = await this.socialRepo.findUserByUid(targetUid);
     const isSuspended =
       target &&
@@ -1452,15 +1583,9 @@ export class RoomsService {
     const match = room.match;
     if (!match || !room.slots[0] || !room.slots[1]) return [];
 
-    const s1 = room.slots[0].player.uid;
-    const s2 = room.slots[1].player.uid;
     const outcome = match.outcome ?? this.matchEngine.projectOutcome(room, match);
     const moveCount = this.matchEngine.getMoveCount(match);
     const scores = this.matchEngine.getScores(match) ?? [0, 0];
-    const playedWithFriend = await this.socialRepo.areFriends(s1, s2);
-
-    const p1Award = this.matchEngine.computeXpForSeat(outcome, s1, moveCount);
-    const p2Award = this.matchEngine.computeXpForSeat(outcome, s2, moveCount);
 
     const isZeroMoveForfeit = outcome?.type === "forfeit" && moveCount === 0;
     const dbStatus =
@@ -1473,6 +1598,60 @@ export class RoomsService {
             : "draw";
     const winnerUid =
       !isZeroMoveForfeit && outcome && "winnerUid" in outcome ? outcome.winnerUid : null;
+
+    if (room.botDifficulty) {
+      const humanSeat: 1 | 2 | null =
+        room.slots[0].player.uid !== BOT_PLAYER_UID
+          ? 1
+          : room.slots[1].player.uid !== BOT_PLAYER_UID
+            ? 2
+            : null;
+      if (!humanSeat) return [];
+      const humanUid = room.slots[humanSeat - 1]!.player.uid;
+      const humanAward = this.matchEngine.computeXpForSeat(
+        outcome,
+        humanUid,
+        moveCount,
+        room.botDifficulty,
+      );
+      const finalized = await this.gamesService.finalizeMatch({
+        matchId: match.id,
+        roomCode: room.code,
+        gameId: match.gameId,
+        status: dbStatus,
+        outcome,
+        winnerUid,
+        moveCount,
+        isBot: true,
+        botDifficulty: room.botDifficulty,
+        startedAt: new Date(match.startedAtIso),
+        endedAt: now,
+        players: [
+          {
+            userUid: humanUid,
+            seat: humanSeat,
+            result: humanAward.result,
+            score: scores[humanSeat - 1] ?? 0,
+            xpAwarded: humanAward.xp,
+            playedWithFriend: false,
+          },
+        ],
+      });
+      if (finalized.alreadyFinalized) {
+        return [];
+      }
+      return finalized.outboxEvents.map((row) => ({
+        uid: row.recipientUid,
+        event: row.event,
+      }));
+    }
+
+    const s1 = room.slots[0].player.uid;
+    const s2 = room.slots[1].player.uid;
+    const playedWithFriend = await this.socialRepo.areFriends(s1, s2);
+
+    const p1Award = this.matchEngine.computeXpForSeat(outcome, s1, moveCount);
+    const p2Award = this.matchEngine.computeXpForSeat(outcome, s2, moveCount);
 
     const finalized = await this.gamesService.finalizeMatch({
       matchId: match.id,

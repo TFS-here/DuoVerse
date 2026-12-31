@@ -1,5 +1,10 @@
 import type { GameId, MatchResultKind, MatchStatus } from "./games.types.internal";
-import type { AvatarConfigDTO, MatchEndedEventDTO, MatchOutcomeDTO } from "@duoverse/contracts";
+import type {
+  AvatarConfigDTO,
+  BotDifficulty,
+  MatchEndedEventDTO,
+  MatchOutcomeDTO,
+} from "@duoverse/contracts";
 import type { KeysetCursor } from "../social/social.constants";
 
 export type { GameId, MatchResultKind, MatchStatus };
@@ -21,9 +26,13 @@ export interface FinalizeMatchInput {
   outcome: MatchOutcomeDTO;
   winnerUid: string | null;
   moveCount: number;
+  isBot?: boolean;
+  botDifficulty?: BotDifficulty | null;
   startedAt: Date;
   endedAt: Date;
-  players: [FinalizeMatchPlayerInput, FinalizeMatchPlayerInput];
+  players:
+    | readonly [FinalizeMatchPlayerInput]
+    | readonly [FinalizeMatchPlayerInput, FinalizeMatchPlayerInput];
 }
 
 export interface FinalizedPlayerOutcome {
@@ -33,6 +42,8 @@ export interface FinalizedPlayerOutcome {
   newXp: number;
   leveledUp: boolean;
   questBonusXp: number;
+  botXpCapped?: boolean;
+  botDailyXpRemaining?: number;
 }
 
 export interface MatchEndedOutboxItem {

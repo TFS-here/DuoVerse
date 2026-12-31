@@ -453,16 +453,18 @@ enum RoomInviteState {
 }
 
 model Match {
-  id          String      @id @db.Uuid
-  roomCode    String      @map("room_code") @db.VarChar(6)
-  gameId      MatchGameId @map("game_id")
-  status      MatchStatus
-  winnerUid   String?     @map("winner_uid") @db.VarChar(12)
-  moveCount   Int         @default(0) @map("move_count")
-  xpFinalized Boolean     @default(false) @map("xp_finalized")
-  startedAt   DateTime    @map("started_at") @db.Timestamptz(3)
-  endedAt     DateTime    @map("ended_at") @db.Timestamptz(3)
-  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  id            String      @id @db.Uuid
+  roomCode      String      @map("room_code") @db.VarChar(6)
+  gameId        MatchGameId @map("game_id")
+  status        MatchStatus
+  winnerUid     String?     @map("winner_uid") @db.VarChar(12)
+  moveCount     Int         @default(0) @map("move_count")
+  xpFinalized   Boolean     @default(false) @map("xp_finalized")
+  isBot         Boolean     @default(false) @map("is_bot")
+  botDifficulty String?     @map("bot_difficulty") @db.VarChar(16)
+  startedAt     DateTime    @map("started_at") @db.Timestamptz(3)
+  endedAt       DateTime    @map("ended_at") @db.Timestamptz(3)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
 
   players      MatchPlayer[]
   outboxEvents MatchEndedOutbox[]

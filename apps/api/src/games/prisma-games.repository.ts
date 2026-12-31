@@ -1,7 +1,13 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import type { AvatarConfigDTO, MatchEndedEventDTO } from "@duoverse/contracts";
-import { applyXpGain } from "@duoverse/game-engines";
+import {
+  BOT_DISPLAY_NAMES,
+  BOT_PLAYER_UID,
+  type AvatarConfigDTO,
+  type BotDifficulty,
+  type MatchEndedEventDTO,
+} from "@duoverse/contracts";
+import { applyXpGain, DAILY_BOT_XP_CAP } from "@duoverse/game-engines";
 import { PrismaService } from "../database/prisma.service";
 import { encodeCursor, type KeysetCursor } from "../social/social.constants";
 import {
@@ -78,20 +84,19 @@ export class PrismaGamesRepository implements GamesRepository {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        // Advisory-lock both player UIDs in canonical order so XP / quest / stats updates never race.
-        const [low, high] =
-          input.players[0].userUid < input.players[1].userUid
-            ? [input.players[0].userUid, input.players[1].userUid]
-            : [input.players[1].userUid, input.players[0].userUid];
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`progression:${low}`}, 0))`;
-        if (high !== low) {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`progression:${high}`}, 0))`;
+        // Advisory-lock player UID(s) in canonical order so XP / quest / stats updates never race.
+        const sortedUids = [...new Set(input.players.map((p) => p.userUid))].sort();
+        for (const uid of sortedUids) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`progression:${uid}`}, 0))`;
         }
 
         const existing = await tx.match.findUnique({ where: { id: input.matchId } });
         if (existing) {
           throw new MatchAlreadyFinalizedSentinel();
         }
+
+        const isBot = Boolean(input.isBot);
+        const botDifficulty = isBot ? (input.botDifficulty ?? null) : null;
 
         await tx.match.create({
           data: {
@@ -102,6 +107,8 @@ export class PrismaGamesRepository implements GamesRepository {
             winnerUid: input.winnerUid,
             moveCount: Math.max(0, input.moveCount),
             xpFinalized: true,
+            isBot,
+            botDifficulty,
             startedAt: input.startedAt,
             endedAt: input.endedAt,
           },
@@ -110,38 +117,78 @@ export class PrismaGamesRepository implements GamesRepository {
         const outcomes: FinalizedPlayerOutcome[] = [];
         const outboxEvents: MatchEndedOutboxItem[] = [];
         const isVoid = input.status === "void";
+        const startOfUtcDay = new Date(
+          Date.UTC(
+            input.endedAt.getUTCFullYear(),
+            input.endedAt.getUTCMonth(),
+            input.endedAt.getUTCDate(),
+            0,
+            0,
+            0,
+            0,
+          ),
+        );
 
         for (const p of input.players) {
-          let totalXpAwarded = isVoid ? 0 : Math.max(0, Math.floor(p.xpAwarded));
+          const rawMatchXp = isVoid ? 0 : Math.max(0, Math.floor(p.xpAwarded));
+          let remainingBefore = Number.POSITIVE_INFINITY;
+          let baseXp = rawMatchXp;
+          let botXpCapped = false;
+
+          if (isBot && !isVoid) {
+            const agg = await tx.matchPlayer.aggregate({
+              _sum: { xpAwarded: true },
+              where: {
+                userUid: p.userUid,
+                match: {
+                  isBot: true,
+                  endedAt: { gte: startOfUtcDay },
+                },
+              },
+            });
+            const usedToday = agg._sum.xpAwarded ?? 0;
+            remainingBefore = Math.max(0, DAILY_BOT_XP_CAP - usedToday);
+            baseXp = Math.min(rawMatchXp, remainingBefore);
+            botXpCapped = baseXp < rawMatchXp || remainingBefore === 0;
+          }
+
+          let totalXpAwarded = baseXp;
           let questBonusXp = 0;
 
           if (!isVoid) {
-            // Update player_game_stats atomically.
-            const winDelta = p.result === "won" ? 1 : 0;
-            const drawDelta = p.result === "draw" ? 1 : 0;
-            const lossDelta = p.result === "lost" ? 1 : 0;
-            await tx.playerGameStats.upsert({
-              where: { userUid_gameId: { userUid: p.userUid, gameId: dbGameId } },
-              create: {
-                userUid: p.userUid,
-                gameId: dbGameId,
-                wins: winDelta,
-                draws: drawDelta,
-                losses: lossDelta,
-              },
-              update: {
-                wins: { increment: winDelta },
-                draws: { increment: drawDelta },
-                losses: { increment: lossDelta },
-              },
-            });
+            // Rankings leaderboard stays strictly PvP-only.
+            if (!isBot) {
+              const winDelta = p.result === "won" ? 1 : 0;
+              const drawDelta = p.result === "draw" ? 1 : 0;
+              const lossDelta = p.result === "lost" ? 1 : 0;
+              await tx.playerGameStats.upsert({
+                where: { userUid_gameId: { userUid: p.userUid, gameId: dbGameId } },
+                create: {
+                  userUid: p.userUid,
+                  gameId: dbGameId,
+                  wins: winDelta,
+                  draws: drawDelta,
+                  losses: lossDelta,
+                },
+                update: {
+                  wins: { increment: winDelta },
+                  draws: { increment: drawDelta },
+                  losses: { increment: lossDelta },
+                },
+              });
+            }
 
             // Advance UTC daily quests only for valid, non-void matches.
+            // Bot matches exclude `play_with_friend` and never claim bonuses that would exceed the daily bot XP cap.
+            let remainingForQuests = isBot
+              ? Math.max(0, remainingBefore - totalXpAwarded)
+              : Number.POSITIVE_INFINITY;
+
             for (const def of DAILY_QUEST_DEFINITIONS) {
               let delta = 0;
               if (def.key === "play_matches") delta = 1;
               if (def.key === "win_match" && p.result === "won") delta = 1;
-              if (def.key === "play_with_friend" && p.playedWithFriend) delta = 1;
+              if (def.key === "play_with_friend" && !isBot && p.playedWithFriend) delta = 1;
               if (delta <= 0) continue;
 
               const currentQuest = await tx.dailyQuestProgress.findUnique({
@@ -155,11 +202,18 @@ export class PrismaGamesRepository implements GamesRepository {
               });
 
               const nextProgress = Math.min(def.target, (currentQuest?.progress ?? 0) + delta);
-              const newlyCompleted =
+              const wouldComplete =
                 !(currentQuest?.rewardClaimed ?? false) && nextProgress >= def.target;
 
-              if (newlyCompleted) {
+              if (isBot && wouldComplete && remainingForQuests < def.xpReward) {
+                continue;
+              }
+
+              if (wouldComplete) {
                 questBonusXp += def.xpReward;
+                if (isBot) {
+                  remainingForQuests -= def.xpReward;
+                }
               }
 
               await tx.dailyQuestProgress.upsert({
@@ -177,12 +231,12 @@ export class PrismaGamesRepository implements GamesRepository {
                   progress: nextProgress,
                   target: def.target,
                   xpReward: def.xpReward,
-                  rewardClaimed: newlyCompleted,
-                  claimedAt: newlyCompleted ? input.endedAt : null,
+                  rewardClaimed: wouldComplete,
+                  claimedAt: wouldComplete ? input.endedAt : null,
                 },
                 update: {
                   progress: nextProgress,
-                  ...(newlyCompleted
+                  ...(wouldComplete
                     ? { rewardClaimed: true, claimedAt: input.endedAt }
                     : {}),
                 },
@@ -191,6 +245,10 @@ export class PrismaGamesRepository implements GamesRepository {
           }
 
           totalXpAwarded += questBonusXp;
+          const botDailyXpRemaining =
+            isBot && Number.isFinite(remainingBefore)
+              ? Math.max(0, remainingBefore - totalXpAwarded)
+              : undefined;
 
           const userRow = await tx.user.findUnique({
             where: { uid: p.userUid },
@@ -229,6 +287,12 @@ export class PrismaGamesRepository implements GamesRepository {
             newXp: nextProg.xp,
             leveledUp: nextProg.leveledUp,
             questBonusXp,
+            ...(isBot
+              ? {
+                  botXpCapped,
+                  ...(botDailyXpRemaining !== undefined ? { botDailyXpRemaining } : {}),
+                }
+              : {}),
           });
 
           // Durable transactional outbox insert — committed atomically with match, stats, quests & XP.
@@ -241,6 +305,12 @@ export class PrismaGamesRepository implements GamesRepository {
             xpAwardedForYou: totalXpAwarded,
             newLevel: nextProg.level,
             newXp: nextProg.xp,
+            ...(isBot
+              ? {
+                  botXpCapped,
+                  ...(botDailyXpRemaining !== undefined ? { botDailyXpRemaining } : {}),
+                }
+              : {}),
           };
           const outboxRow = await tx.matchEndedOutbox.create({
             data: {
@@ -345,13 +415,17 @@ export class PrismaGamesRepository implements GamesRepository {
     const last = page[page.length - 1];
 
     const items: MatchHistoryRow[] = page.map((mp) => {
-      const opp = mp.match.players.find((other) => other.userUid !== userUid);
+      const isBot = mp.match.isBot;
+      const diff = (mp.match.botDifficulty ?? "medium") as BotDifficulty;
+      const opp = isBot ? undefined : mp.match.players.find((other) => other.userUid !== userUid);
       return {
         id: mp.id,
         matchId: mp.matchId,
         gameId: fromDbGameId(mp.match.gameId),
-        opponentUid: opp?.userUid ?? userUid,
-        opponentName: opp?.user.nickname ?? "Player",
+        opponentUid: isBot ? BOT_PLAYER_UID : (opp?.userUid ?? userUid),
+        opponentName: isBot
+          ? (BOT_DISPLAY_NAMES[diff] ?? "DuoBot")
+          : (opp?.user.nickname ?? "Player"),
         result: mp.result === "won" ? "won" : mp.result === "draw" ? "draw" : "lost",
         xpEarned: mp.xpAwarded,
         playedAt: mp.match.endedAt,

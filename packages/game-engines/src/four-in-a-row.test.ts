@@ -13,6 +13,7 @@ import {
   getColumnDiscCount,
   getLegalColumns,
   isFourDraw,
+  pickBotColumn,
   pickSimulatedColumn,
   ROWS,
 } from "./four-in-a-row.ts";
@@ -146,4 +147,23 @@ test("rematch alternates starter, forfeit awards opponent, and AI wins/blocks", 
   blockBoard[cellIndex(5, 1)] = 1;
   blockBoard[cellIndex(5, 2)] = 1;
   assert.equal(pickSimulatedColumn(blockBoard, 2, () => 0), 3);
+});
+
+test("pickBotColumn respects easy/medium/hard tactical priorities", () => {
+  const winBoard: (1 | 2 | null)[] = Array(BOARD_CELL_COUNT).fill(null);
+  winBoard[cellIndex(5, 0)] = 2;
+  winBoard[cellIndex(5, 1)] = 2;
+  winBoard[cellIndex(5, 2)] = 2;
+  assert.equal(pickBotColumn(winBoard, 2, "medium", () => 0), 3);
+  assert.equal(pickBotColumn(winBoard, 2, "hard", () => 0), 3);
+
+  const blockBoard: (1 | 2 | null)[] = Array(BOARD_CELL_COUNT).fill(null);
+  blockBoard[cellIndex(5, 0)] = 1;
+  blockBoard[cellIndex(5, 1)] = 1;
+  blockBoard[cellIndex(5, 2)] = 1;
+  assert.equal(pickBotColumn(blockBoard, 2, "hard", () => 0), 3);
+
+  // Easy stays legal
+  const easyCol = pickBotColumn(blockBoard, 2, "easy", () => 0);
+  assert.ok(easyCol !== null && getLegalColumns(blockBoard).includes(easyCol));
 });

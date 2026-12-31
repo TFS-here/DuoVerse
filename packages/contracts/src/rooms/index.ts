@@ -5,7 +5,7 @@ import {
   RoomCodeSchema,
   UidSchema,
 } from "../common/index.ts";
-import { GameIdSchema, MatchStateSchema } from "../games/index.ts";
+import { BotDifficultySchema, GameIdSchema, MatchStateSchema } from "../games/index.ts";
 import { PlayerCardSchema } from "../profiles/index.ts";
 
 export const RoomStatusSchema = z.enum([
@@ -34,11 +34,13 @@ export const RoomStateSchema = z.object({
   slots: z.tuple([RoomSlotSchema.nullable(), RoomSlotSchema.nullable()]),
   match: MatchStateSchema.nullable(),
   deadlineIso: IsoDateTimeSchema.nullable(),
+  botDifficulty: BotDifficultySchema.optional(),
 });
 
 export const CreateRoomRequestSchema = z
   .object({
     gameId: GameIdSchema,
+    botDifficulty: BotDifficultySchema.optional(),
   })
   .strict();
 

@@ -5,6 +5,7 @@ import {
   MatchmakingQueueStatusSchema,
   RoomInviteSchema,
   RoomStateSchema,
+  type BotDifficulty,
   type GameId,
 } from "@duoverse/contracts";
 import { apiRequest } from "@/lib/api/client";
@@ -34,10 +35,10 @@ export function fetchRankings(gameId: GameId | "all" = "all") {
   });
 }
 
-export function createLiveRoom(gameId: GameId) {
+export function createLiveRoom(gameId: GameId, botDifficulty?: BotDifficulty) {
   return apiRequest("/api/v1/rooms", {
     method: "POST",
-    body: { gameId },
+    body: botDifficulty ? { gameId, botDifficulty } : { gameId },
     responseSchema: RoomStateSchema,
   });
 }

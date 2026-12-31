@@ -8,6 +8,7 @@ import {
   forfeitMatch,
   getLegalMoves,
   isDraw,
+  pickBotMove,
   pickSimulatedMove,
   WINNING_LINES,
 } from "./tic-tac-toe.ts";
@@ -171,4 +172,18 @@ test("pickSimulatedMove wins or blocks when immediate threat exists", () => {
   // P2 must block P1 winning at index 2
   const blockBoard: (1 | 2 | null)[] = [1, 1, null, null, 2, null, null, null, null];
   assert.equal(pickSimulatedMove(blockBoard, 2, () => 0), 2);
+});
+
+test("pickBotMove hard minimax wins immediately and blocks forks", () => {
+  const winBoard: (1 | 2 | null)[] = [2, 2, null, 1, 1, null, null, null, null];
+  assert.equal(pickBotMove(winBoard, 2, "hard", () => 0), 2);
+
+  // Classic diagonal fork trap: P1 at 0 and 8, P2 at center 4 -> P2 MUST play an edge (1,3,5,7)
+  const forkBoard: (1 | 2 | null)[] = [1, null, null, null, 2, null, null, null, 1];
+  const defense = pickBotMove(forkBoard, 2, "hard", () => 0);
+  assert.ok(defense !== null && [1, 3, 5, 7].includes(defense), `Expected edge, got ${defense}`);
+
+  // Easy returns a legal move
+  const easyMove = pickBotMove(forkBoard, 2, "easy", () => 0);
+  assert.ok(easyMove !== null && getLegalMoves(forkBoard).includes(easyMove));
 });

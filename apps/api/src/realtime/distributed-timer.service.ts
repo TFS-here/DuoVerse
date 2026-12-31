@@ -1,5 +1,5 @@
 import { Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
-import type { MatchEndedEventDTO, RoomStateDTO } from "@duoverse/contracts";
+import { BOT_PLAYER_UID, type MatchEndedEventDTO, type RoomStateDTO } from "@duoverse/contracts";
 import { APP_ENV } from "../config/config.module";
 import type { AppEnv } from "../config/env.schema";
 import { StructuredLoggerService } from "../observability/structured-logger.service";
@@ -86,7 +86,7 @@ export class DistributedTimerService implements OnModuleDestroy {
           synced += res.synced;
           skipped += res.skipped;
           for (const slot of room.slots) {
-            if (!slot) continue;
+            if (!slot || slot.player.uid === BOT_PLAYER_UID) continue;
             const currentPtr = await this.kv.getUserActiveRoom(slot.player.uid);
             if (currentPtr === null) {
               await this.kv.setUserActiveRoom(slot.player.uid, room.code, ROOM_TTL_SECONDS);
@@ -169,6 +169,18 @@ export class DistributedTimerService implements OnModuleDestroy {
         }
       } else if (job.type === "disconnect_grace") {
         const outcome = await this.rooms.expireDisconnectGrace(
+          job.roomCode,
+          job.expectedVersion,
+          now,
+        );
+        if (outcome && this.callbacks) {
+          this.callbacks.onRoomUpdated(outcome.dto);
+          if (outcome.endedEvents && outcome.endedEvents.length > 0) {
+            this.callbacks.onMatchEnded(outcome.endedEvents);
+          }
+        }
+      } else if (job.type === "bot_move") {
+        const outcome = await this.rooms.executeBotMove(
           job.roomCode,
           job.expectedVersion,
           now,

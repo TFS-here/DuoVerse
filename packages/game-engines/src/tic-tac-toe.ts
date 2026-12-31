@@ -223,3 +223,94 @@ export function pickSimulatedMove(
   const choiceIndex = Math.floor(rng() * legal.length);
   return legal[choiceIndex] ?? legal[0] ?? null;
 }
+
+function minimaxTicTacToe(
+  board: TicTacToeCell[],
+  turn: PlayerSeat,
+  botSeat: PlayerSeat,
+  depth: number,
+): number {
+  const win = detectWinner(board);
+  if (win) {
+    return win.winner === botSeat ? 10 - depth : depth - 10;
+  }
+  const legal = getLegalMoves(board);
+  if (legal.length === 0) return 0;
+
+  const maximizing = turn === botSeat;
+  let best = maximizing ? -Infinity : Infinity;
+  const nextTurn = getNextPlayer(turn);
+
+  for (const idx of legal) {
+    board[idx] = turn;
+    const score = minimaxTicTacToe(board, nextTurn, botSeat, depth + 1);
+    board[idx] = null;
+    if (maximizing) {
+      if (score > best) best = score;
+    } else if (score < best) {
+      best = score;
+    }
+  }
+  return best;
+}
+
+/**
+ * Difficulty-scaled deterministic bot move selector for Tic Tac Toe.
+ * - `easy`: random legal square.
+ * - `medium`: takes wins, usually blocks (20% slip), prefers center & corners.
+ * - `hard`: exact minimax (unbeatable, prefers faster wins & slower losses).
+ */
+export function pickBotMove(
+  board: TicTacToeBoard,
+  player: PlayerSeat,
+  difficulty: "easy" | "medium" | "hard",
+  rng: () => number = Math.random,
+): number | null {
+  const legal = getLegalMoves(board);
+  if (legal.length === 0) return null;
+
+  if (difficulty === "easy") {
+    return legal[Math.floor(rng() * legal.length)] ?? legal[0] ?? null;
+  }
+
+  const opponent = getNextPlayer(player);
+
+  if (difficulty === "medium") {
+    for (const idx of legal) {
+      const test = [...board];
+      test[idx] = player;
+      if (detectWinner(test)?.winner === player) return idx;
+    }
+    if (rng() >= 0.2) {
+      for (const idx of legal) {
+        const test = [...board];
+        test[idx] = opponent;
+        if (detectWinner(test)?.winner === opponent) return idx;
+      }
+    }
+    if (legal.includes(4)) return 4;
+    const corners = [0, 2, 6, 8].filter((c) => legal.includes(c));
+    if (corners.length > 0 && rng() < 0.7) {
+      return corners[Math.floor(rng() * corners.length)] ?? corners[0] ?? null;
+    }
+    return legal[Math.floor(rng() * legal.length)] ?? legal[0] ?? null;
+  }
+
+  // Hard: exact minimax
+  const scratch: TicTacToeCell[] = [...board];
+  let bestScore = -Infinity;
+  const bestMoves: number[] = [];
+  for (const idx of legal) {
+    scratch[idx] = player;
+    const score = minimaxTicTacToe(scratch, opponent, player, 0);
+    scratch[idx] = null;
+    if (score > bestScore) {
+      bestScore = score;
+      bestMoves.length = 0;
+      bestMoves.push(idx);
+    } else if (score === bestScore) {
+      bestMoves.push(idx);
+    }
+  }
+  return bestMoves[Math.floor(rng() * bestMoves.length)] ?? bestMoves[0] ?? legal[0] ?? null;
+}
