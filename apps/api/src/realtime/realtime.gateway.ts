@@ -731,7 +731,10 @@ export class RealtimeGateway
             message: "Room not found.",
           });
         }
-        const message = this.rooms.sendPresetChat(actor.uid, room, data.phraseId);
+        const message =
+          "phraseId" in data
+            ? this.rooms.sendPresetChat(actor.uid, room, data.phraseId)
+            : await this.rooms.sendTextChat(actor.uid, room, data.text);
         this.server.to(`room:${data.code}`).emit("room:chat_message", { code: data.code, message });
         return { message };
       },

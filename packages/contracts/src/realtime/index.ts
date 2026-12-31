@@ -6,15 +6,17 @@ import {
   UidSchema,
 } from "../common/index.ts";
 import { GameIdSchema, MatchOutcomeSchema } from "../games/index.ts";
-import { PlayerCardSchema, PresenceSchema } from "../profiles/index.ts";
+import { countGraphemeClusters, PlayerCardSchema, PresenceSchema } from "../profiles/index.ts";
+import { validateMessageBody } from "../messaging/index.ts";
 import { RoomInviteSchema, RoomStateSchema } from "../rooms/index.ts";
 
 /**
- * Milestone 12 — Socket.IO v1 Realtime Event Contracts.
- * Follows `docs/m8-socket-events.md` strictly. No free-text messaging or WebRTC signaling.
+ * Milestone 12+ — Socket.IO v1 Realtime Event Contracts.
+ * Room chat supports both preset phrases and validated short text/emoji messages.
  */
 
 export const REALTIME_NAMESPACE = "/realtime" as const;
+export const ROOM_CHAT_MAX_GRAPHEMES = 280 as const;
 
 export const ROOM_PRESET_PHRASE_MAP = {
   good_luck: "Good luck",
@@ -95,19 +97,43 @@ export const RoomResyncCommandSchema = z
   })
   .strict();
 
-export const RoomChatSendCommandSchema = z
-  .object({
-    code: RoomCodeSchema,
-    phraseId: RoomPresetPhraseIdSchema,
-  })
-  .strict();
+export const RoomChatTextSchema = z.string().transform((raw, ctx) => {
+  const result = validateMessageBody(raw);
+  if (!result.ok) {
+    ctx.addIssue({ code: "custom", message: result.message });
+    return z.NEVER;
+  }
+  if (countGraphemeClusters(result.value) > ROOM_CHAT_MAX_GRAPHEMES) {
+    ctx.addIssue({
+      code: "custom",
+      message: `Keep room messages to ${ROOM_CHAT_MAX_GRAPHEMES} characters or fewer.`,
+    });
+    return z.NEVER;
+  }
+  return result.value;
+});
+
+export const RoomChatSendCommandSchema = z.union([
+  z
+    .object({
+      code: RoomCodeSchema,
+      phraseId: RoomPresetPhraseIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      code: RoomCodeSchema,
+      text: RoomChatTextSchema,
+    })
+    .strict(),
+]);
 
 export const RoomChatMessageSchema = z.object({
   id: NonEmptyIdSchema,
   code: RoomCodeSchema,
   senderUid: UidSchema,
   senderName: z.string().min(1),
-  phraseId: RoomPresetPhraseIdSchema,
+  phraseId: RoomPresetPhraseIdSchema.optional(),
   text: z.string().min(1),
   createdAtIso: IsoDateTimeSchema,
 });

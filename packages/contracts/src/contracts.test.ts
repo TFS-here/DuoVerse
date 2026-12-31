@@ -28,6 +28,8 @@ import {
   MessagesQuerySchema,
   ModerationRestrictionSchema,
   PublicMemoryCardSchema,
+  ROOM_CHAT_MAX_GRAPHEMES,
+  RoomChatMessageSchema,
   RoomChatSendCommandSchema,
   RoomCodeSchema,
   RoomReadyCommandSchema,
@@ -126,15 +128,56 @@ test("match actions, error envelope, pagination, and locked moderation settings 
   );
 });
 
-test("M12 Socket.IO command schemas enforce preset phrase IDs and strict payloads", () => {
+test("M12 Socket.IO command schemas allow preset phrases and validated room chat text/emoji", () => {
   assert.equal(
     RoomChatSendCommandSchema.safeParse({ code: "K7QM4X", phraseId: "good_game" }).success,
     true,
   );
-  // Rejects arbitrary free-text chat in R1
+  // Rejects invalid preset phrase IDs
   assert.equal(
     RoomChatSendCommandSchema.safeParse({ code: "K7QM4X", phraseId: "hello free text" }).success,
     false,
+  );
+  // Accepts normalized plain text, emoji ZWJ, and Bangla
+  const textParsed = RoomChatSendCommandSchema.safeParse({
+    code: "K7QM4X",
+    text: "  ভালো খেলেছো! 🔥👨‍👩‍👧  ",
+  });
+  assert.equal(textParsed.success, true);
+  if (textParsed.success && "text" in textParsed.data) {
+    assert.equal(textParsed.data.text, "ভালো খেলেছো! 🔥👨‍👩‍👧");
+  }
+  // Rejects blank, control-char-only, oversized (>280 graphemes), and ambiguous dual payloads
+  assert.equal(
+    RoomChatSendCommandSchema.safeParse({ code: "K7QM4X", text: "   \u0007  " }).success,
+    false,
+  );
+  assert.equal(
+    RoomChatSendCommandSchema.safeParse({
+      code: "K7QM4X",
+      text: "a".repeat(ROOM_CHAT_MAX_GRAPHEMES + 1),
+    }).success,
+    false,
+  );
+  assert.equal(
+    RoomChatSendCommandSchema.safeParse({
+      code: "K7QM4X",
+      phraseId: "good_game",
+      text: "Extra",
+    }).success,
+    false,
+  );
+  // RoomChatMessageSchema permits messages without phraseId
+  assert.equal(
+    RoomChatMessageSchema.safeParse({
+      id: "msg-1",
+      code: "K7QM4X",
+      senderUid: "DV-ALCE-2345",
+      senderName: "Alice",
+      text: "Nice!",
+      createdAtIso: "2026-12-31T00:00:00.000Z",
+    }).success,
+    true,
   );
   assert.equal(
     RoomReadyCommandSchema.safeParse({

@@ -453,6 +453,14 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
     if (!ack.ok) pushToast(ack.error.message, "error");
   };
 
+  const emitTextChat = async (text: string) => {
+    const ack = await getRealtimeSocket().emitWithAck("room:chat_send", {
+      code: liveRoom.code,
+      text,
+    });
+    if (!ack.ok) pushToast(ack.error.message, "error");
+  };
+
   const liveChatEntries: RoomChatEntry[] = roomChat.map((msg) => ({
     id: msg.id,
     senderName: msg.senderName,
@@ -487,7 +495,8 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
       messages={liveChatEntries}
       quickPhrases={LIVE_QUICK_PHRASES}
       onSendPhrase={(phraseId) => void emitPresetChat(phraseId as RoomPresetPhraseId)}
-      freeTextEnabled={false}
+      onSendText={(text) => void emitTextChat(text)}
+      freeTextEnabled
       disabled={connectionStatus !== "connected"}
       peerName={peerSlot?.player.nickname}
       peerPresence={peerSlot ? (peerSlot.connected ? "online" : "offline") : undefined}
@@ -877,7 +886,7 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
           <DialogHeader className="shrink-0 border-b border-border-subtle px-4 py-3.5 pr-12">
             <DialogTitle>Room chat</DialogTitle>
             <DialogDescription className="mt-0.5 text-xs">
-              Quick phrases are live; custom messages &amp; emojis arrive next.
+              Type a message, pick an emoji, or tap a quick phrase.
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1">
@@ -885,7 +894,8 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
               messages={liveChatEntries}
               quickPhrases={LIVE_QUICK_PHRASES}
               onSendPhrase={(phraseId) => void emitPresetChat(phraseId as RoomPresetPhraseId)}
-              freeTextEnabled={false}
+              onSendText={(text) => void emitTextChat(text)}
+              freeTextEnabled
               disabled={connectionStatus !== "connected"}
               peerName={peerSlot?.player.nickname}
               peerPresence={peerSlot ? (peerSlot.connected ? "online" : "offline") : undefined}
