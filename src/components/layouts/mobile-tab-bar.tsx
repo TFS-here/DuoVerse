@@ -24,7 +24,7 @@ export function MobileTabBar({ badges, hidden = false }: MobileTabBarProps) {
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-[var(--z-bar)] grid h-[calc(var(--tabs)+env(safe-area-inset-bottom))] grid-cols-5 border-t border-border-subtle bg-bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden"
+      className="fixed inset-x-0 bottom-0 z-[var(--z-bar)] grid h-[calc(var(--tabs)+env(safe-area-inset-bottom))] grid-cols-5 border-t border-border-subtle bg-bg-surface/88 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl sm:hidden"
     >
       {MOBILE_TAB_NAV.map((item) => {
         const active = isTabActive(pathname, item.href);
@@ -41,7 +41,7 @@ export function MobileTabBar({ badges, hidden = false }: MobileTabBarProps) {
               }
             }}
             className={cn(
-              "relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium leading-4 transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+              "relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium leading-4 transition-[color,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] active:scale-[0.92]",
               active ? "text-primary" : "text-text-muted",
             )}
           >

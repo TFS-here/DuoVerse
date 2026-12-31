@@ -48,7 +48,7 @@ export function FocusLayout({
         className,
       )}
     >
-      <header className="sticky top-[var(--banner-offset)] z-[var(--z-sticky)] flex h-[var(--topbar)] shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-bg-base/95 px-3 backdrop-blur-sm sm:px-5 lg:static">
+      <header className="sticky top-[var(--banner-offset)] z-[var(--z-sticky)] flex h-[calc(var(--topbar)+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-bg-base/88 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:px-5 lg:static">
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           <Button
             size="sm"
@@ -92,7 +92,7 @@ export function FocusLayout({
       <div className="flex min-h-0 flex-1">
         <main
           id="main"
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-[calc(var(--activity)+28px)] pt-4 sm:px-6 sm:pt-5"
+          className="dv-scroll-y flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 pb-[calc(env(safe-area-inset-bottom)+84px)] pt-3.5 sm:px-6 sm:pb-[calc(var(--activity)+28px)] sm:pt-5"
         >
           <div className="mx-auto w-full max-w-[820px]">{children}</div>
         </main>

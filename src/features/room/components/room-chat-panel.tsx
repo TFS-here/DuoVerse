@@ -292,7 +292,7 @@ export function RoomChatPanel({
               <div
                 role="group"
                 aria-label="Quick emoji reactions"
-                className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
+                className="dv-scroll-x flex min-w-0 items-center gap-0.5"
               >
                 {QUICK_REACTIONS.map((emoji) => (
                   <button
@@ -331,7 +331,7 @@ export function RoomChatPanel({
             <div
               role="group"
               aria-label="Quick phrases"
-              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              className="dv-scroll-x flex items-center gap-1.5 pb-0.5"
             >
               {quickPhrases.map((phrase) => (
                 <button
@@ -376,6 +376,7 @@ export function RoomChatPanel({
                 id="room-chat-composer-input"
                 rows={1}
                 dir="auto"
+                enterKeyHint="send"
                 value={draft}
                 disabled={disabled}
                 onChange={(e) => {

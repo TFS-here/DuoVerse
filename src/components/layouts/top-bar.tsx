@@ -83,8 +83,8 @@ export function TopBar({
   });
 
   return (
-    <header className="fixed inset-x-0 left-[var(--rail)] top-[var(--banner-offset)] z-[var(--z-sticky)] flex h-[var(--topbar)] items-center gap-3 border-b border-border-subtle bg-bg-base/88 px-4 backdrop-blur-md sm:px-6">
-      <h1 className="truncate text-[19px] font-semibold leading-6 tracking-[-0.01em] text-text-primary sm:text-[20px]">
+    <header className="fixed inset-x-0 left-[var(--rail)] top-[var(--banner-offset)] z-[var(--z-sticky)] flex h-[calc(var(--topbar)+env(safe-area-inset-top))] items-center gap-3 border-b border-border-subtle bg-bg-base/85 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:px-6">
+      <h1 className="truncate text-[18px] font-semibold leading-6 tracking-[-0.015em] text-text-primary sm:text-[20px]">
         {title}
       </h1>
 
@@ -94,6 +94,7 @@ export function TopBar({
           ref={searchInputRef}
           id="player-search"
           type="search"
+          enterKeyHint="search"
           value={searchValue}
           onChange={(e) => setSearchValue(e.target.value)}
           placeholder="Search players"

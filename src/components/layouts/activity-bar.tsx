@@ -131,13 +131,13 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
     if (!inParty) return null;
     return (
       <>
-        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+16px)] right-4 z-[var(--z-bar)]">
+        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+14px)] right-3.5 z-[var(--z-bar)]">
           <IconButton
             label={muted ? "Unmute or open party" : "Mute or open party"}
             variant={muted ? "on" : "filled"}
             aria-pressed={muted}
             onClick={() => setPopover(popover === "party" ? null : "party")}
-            className="h-12 w-12 rounded-full border border-border-strong shadow-overlay-panel"
+            className="size-12 rounded-full border border-border-strong bg-bg-overlay/92 backdrop-blur-xl shadow-overlay-panel active:scale-[0.92]"
           >
             {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
           </IconButton>
@@ -271,7 +271,7 @@ export function ActivityBar({ hidden = false, compactFloating = false }: Activit
       <div
         role="region"
         aria-label="Activity bar"
-        className="fixed inset-x-0 z-[var(--z-bar)] flex h-[var(--activity)] items-center justify-between gap-2 border-t border-border-subtle bg-bg-overlay/95 px-3 backdrop-blur-md shadow-[0_-8px_24px_rgb(0_0_0_/_0.32)] sm:px-4"
+        className="fixed inset-x-0 z-[var(--z-bar)] flex h-[var(--activity)] items-center justify-between gap-2 border-t border-border-subtle bg-bg-overlay/92 px-3 backdrop-blur-xl shadow-[0_-8px_24px_rgb(0_0_0_/_0.32)] sm:px-4"
         style={{ bottom: "calc(var(--tabs) + env(safe-area-inset-bottom))" }}
       >
         <div className="flex min-w-0 items-center gap-2">

@@ -269,7 +269,7 @@ export function ChatScroller({
         onScroll={handleScroll}
         aria-live="polite"
         aria-relevant="additions"
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 py-3"
+        className="dv-scroll-y flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 py-3"
       >
         {itemCount === 0 ? emptyState : children}
         <div ref={endRef} className="h-px shrink-0" />

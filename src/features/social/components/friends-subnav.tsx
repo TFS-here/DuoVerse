@@ -25,7 +25,7 @@ export function FriendsSubnav() {
   return (
     <nav
       aria-label="Friends sections"
-      className="flex flex-wrap gap-1 rounded-[var(--radius-md)] border border-border-subtle bg-bg-surface p-1 shadow-[var(--surface-highlight)] sm:inline-flex"
+      className="dv-scroll-x flex max-w-full flex-nowrap gap-1 rounded-[var(--radius-md)] border border-border-subtle bg-bg-surface p-1 shadow-[var(--surface-highlight)] sm:inline-flex"
     >
       {tabs.map((tab) => {
         const active = pathname === tab.href;
@@ -35,7 +35,7 @@ export function FriendsSubnav() {
             href={tab.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "relative inline-flex min-h-[40px] flex-1 basis-[calc(50%-2px)] items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-sm)] px-3 text-sm font-medium transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] sm:flex-none sm:basis-auto sm:px-4",
+              "relative inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-sm)] px-3.5 text-sm font-medium transition-[color,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] active:scale-[0.96] sm:px-4",
               active ? "text-text-on-accent" : "text-text-secondary hover:text-text-primary",
             )}
           >

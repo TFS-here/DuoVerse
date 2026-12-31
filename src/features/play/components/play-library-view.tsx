@@ -75,7 +75,7 @@ export function PlayLibraryView() {
       <div
         role="group"
         aria-label="Filter games by category"
-        className="inline-flex flex-wrap gap-1 rounded-[var(--radius-md)] border border-border-subtle bg-bg-surface p-1 shadow-[var(--surface-highlight)]"
+        className="dv-scroll-x inline-flex max-w-full flex-nowrap gap-1 rounded-[var(--radius-md)] border border-border-subtle bg-bg-surface p-1 shadow-[var(--surface-highlight)]"
       >
         {GAME_CATEGORIES.map((chip) => {
           const active = category === chip.id;

@@ -127,6 +127,7 @@ export function MessageComposer({
           id="message-composer-input"
           rows={1}
           dir="auto"
+          enterKeyHint="send"
           value={value}
           disabled={disabled}
           onChange={(e) => {
