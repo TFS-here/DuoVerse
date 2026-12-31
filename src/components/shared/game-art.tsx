@@ -114,6 +114,66 @@ export function GameArt({ gameId, className, imageClassName }: GameArtProps) {
     );
   }
 
+  if (gameId === "fruit-drop") {
+    const p = GAME_ART_PALETTES["fruit-drop"];
+    return (
+      <div className={cn("relative aspect-[4/3] w-full overflow-hidden bg-bg-base", className)}>
+        <svg
+          viewBox="0 0 320 240"
+          preserveAspectRatio="xMidYMid slice"
+          aria-hidden="true"
+          className={cn("dv-art-zoom block h-full w-full", imageClassName)}
+        >
+          <defs>
+            <radialGradient id="dv-fd-lamp" cx="50%" cy="18%" r="74%">
+              <stop offset="0%" stopColor="#263138" />
+              <stop offset="100%" stopColor={p.bg} />
+            </radialGradient>
+            <linearGradient id="dv-fd-brass" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#F8C27A" />
+              <stop offset="100%" stopColor="#B87627" />
+            </linearGradient>
+          </defs>
+          <rect width="320" height="240" fill="url(#dv-fd-lamp)" />
+          {/* Wooden walnut sloped V-chutes */}
+          <path d="M24 106L114 166" stroke={p.walnut} strokeWidth="14" strokeLinecap="round" />
+          <path d="M296 106L206 166" stroke={p.walnut} strokeWidth="14" strokeLinecap="round" />
+          <path d="M24 106L114 166" stroke="url(#dv-fd-brass)" strokeWidth="2.5" strokeLinecap="round" opacity="0.65" />
+          <path d="M296 106L206 166" stroke="url(#dv-fd-brass)" strokeWidth="2.5" strokeLinecap="round" opacity="0.65" />
+          {/* Frosted glass receiving pit */}
+          <rect
+            x="98"
+            y="162"
+            width="124"
+            height="62"
+            rx="12"
+            fill="rgb(138 214 226 / 0.14)"
+            stroke="url(#dv-fd-brass)"
+            strokeWidth="3"
+          />
+          {/* Hanging sculpted fruits */}
+          <circle cx="96" cy="52" r="19" fill="#E84D5F" />
+          <path d="M96 31c4-4 10-4 12 0-4 4-8 4-12 0z" fill="#44A369" />
+          <circle cx="152" cy="56" r="19" fill="#F39237" />
+          <circle cx="208" cy="50" r="18" fill="#F2CC3F" />
+          <circle cx="122" cy="96" r="18" fill="#7E57C2" />
+          <circle cx="182" cy="96" r="18" fill="#3EA86B" />
+          {/* Dropping glossy strawberry + matched pit pair */}
+          <circle cx="158" cy="134" r="17" fill="#E84D5F" stroke="#F4F2EC" strokeWidth="1.4" opacity="0.95" />
+          <circle cx="136" cy="196" r="17" fill="#F39237" />
+          <circle cx="176" cy="196" r="17" fill="#F39237" />
+          <circle cx="156" cy="196" r="28" fill="none" stroke={p.teal} strokeWidth="2.2" opacity="0.55" />
+          {/* Stylized gloved hand flick accent from right */}
+          <g transform="translate(232 88) rotate(-14)">
+            <rect x="0" y="-12" width="38" height="24" rx="10" fill="#F4F2EC" />
+            <rect x="34" y="-11" width="18" height="22" rx="6" fill={p.teal} />
+            <rect x="-24" y="-7" width="28" height="10" rx="5" fill="#F4F2EC" />
+          </g>
+        </svg>
+      </div>
+    );
+  }
+
   if (gameId === "fruit-slicer") {
     const p = GAME_ART_PALETTES["fruit-slicer"];
     return (

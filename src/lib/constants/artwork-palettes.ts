@@ -45,6 +45,14 @@ export const GAME_ART_PALETTES = {
     sparkle: ART_TOKENS.player1,
     ink: ART_TOKENS.ink,
   },
+  "fruit-drop": {
+    bg: "#12161C",
+    glowCircle: "#1E2A2B",
+    walnut: "#5C4028",
+    brass: ART_TOKENS.player2,
+    teal: ART_TOKENS.player1,
+    ink: ART_TOKENS.ink,
+  },
   "fruit-slicer": {
     bg: "#191516",
     glowCircle: "#2A2022",

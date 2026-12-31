@@ -26,6 +26,7 @@
     "typecheck:all": "pnpm typecheck && pnpm contracts:typecheck && pnpm engines:typecheck && pnpm api:typecheck"
   },
   "dependencies": {
+    "@dimforge/rapier2d-compat": "^0.21.0",
     "@duoverse/contracts": "workspace:*",
     "@duoverse/game-engines": "workspace:*",
     "@gsap/react": "^2.1.2",

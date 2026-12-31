@@ -6,7 +6,7 @@
 export type UID = string; // e.g. "DV-7K3M-9QPX" (random, omits 0/O/1/I)
 
 export type GameId = "tic-tac-toe" | "four-in-a-row" | "memory-match";
-export type CatalogGameId = GameId | "fruit-slicer";
+export type CatalogGameId = "fruit-drop" | GameId | "fruit-slicer";
 
 export type GameCategory = "strategy" | "memory" | "arcade";
 
