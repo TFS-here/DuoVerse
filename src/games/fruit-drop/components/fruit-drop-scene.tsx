@@ -18,7 +18,7 @@ import {
   type GeneratedFruitNode,
   type HandSkin,
 } from "../../../../packages/game-engines/src/fruit-drop.ts";
-import { createFruitAssetBank } from "../assets";
+import { loadFruitAssetBank, type FruitAssetBank } from "../assets";
 import { FruitDropAudio } from "../audio";
 import { createHandRigPool } from "../hand-rig";
 import { ensureRapierReady, FruitDropPhysicsWorld, type SimFruitBody } from "../physics";
@@ -190,7 +190,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality.maxDpr));
       renderer.setSize(width, height);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.08;
+      renderer.toneMappingExposure = 1.18;
       renderer.shadowMap.enabled = quality.enableShadows;
       renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -209,7 +209,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
       const scene = new THREE.Scene();
       const env = createStudioEnvironment(renderer);
       scene.environment = env.envTexture;
-      scene.environmentIntensity = 0.85;
+      scene.environmentIntensity = 1.08;
 
       const camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 60);
       const fitCamera = (w: number, h: number) => {
@@ -227,9 +227,9 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
       };
       fitCamera(width, height);
 
-      // Lighting: warm key + soft front fill + cool teal rim (Midnight Tabletop)
-      scene.add(new THREE.AmbientLight(0xd9dee8, 0.56));
-      const keyLight = new THREE.DirectionalLight(0xffe1ba, 2.55);
+      // Lighting: warm key + soft front fill + cool teal rim (Midnight Tabletop Orchard)
+      scene.add(new THREE.AmbientLight(0xf1f4fa, 0.72));
+      const keyLight = new THREE.DirectionalLight(0xffe7c6, 2.85);
       keyLight.position.set(4.5, 6.8, 7.5);
       if (quality.enableShadows) {
         keyLight.castShadow = true;
@@ -243,16 +243,16 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
       }
       scene.add(keyLight);
 
-      const frontFill = new THREE.DirectionalLight(0xe4e9f2, 0.9);
-      frontFill.position.set(-1.5, 1.5, 9.0);
+      const frontFill = new THREE.DirectionalLight(0xeef3fa, 1.25);
+      frontFill.position.set(-1.5, 1.8, 9.5);
       scene.add(frontFill);
 
-      const rimLight = new THREE.DirectionalLight(0x4dd0c4, 1.05);
+      const rimLight = new THREE.DirectionalLight(0x6fe2d7, 1.15);
       rimLight.position.set(-5.2, 3.2, -3.5);
       scene.add(rimLight);
 
       const mats = createTabletopMaterials();
-      const assets = createFruitAssetBank();
+      let assets: FruitAssetBank | null = null;
       const handPool = createHandRigPool(scene);
       const frostMat = createFrostShellMaterial();
       const mysteryMat = createMysterySwirlMaterial();
@@ -463,6 +463,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
       };
 
       const buildVisualForNode = (node: GeneratedFruitNode) => {
+        if (!assets) return;
         const root = new THREE.Group();
         root.position.set(node.x, node.y, 0);
 
@@ -722,7 +723,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
           bStartY: b.currY,
           elapsed: 0,
           duration: 0.2,
-          color: assets.getJuiceColor(a.fruitId),
+          color: assets ? assets.getJuiceColor(a.fruitId) : new THREE.Color(0xffffff),
         });
         emitHud();
       };
@@ -759,6 +760,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         }
 
         if (kind === "shuffle") {
+          if (!assets) return;
           boosters.shuffle -= 1;
           physics.shuffleFruitTypes();
           for (const f of physics.fruits.values()) {
@@ -880,9 +882,10 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
 
       const dummy = new THREE.Object3D();
 
-      void ensureRapierReady()
-        .then(() => {
+      void Promise.all([ensureRapierReady(), loadFruitAssetBank()])
+        .then(([, loadedAssets]) => {
           if (disposed) return;
+          assets = loadedAssets;
           startLevel(levelNumber, false);
           return renderer.compileAsync(scene, camera).catch(() => {});
         })
@@ -1081,7 +1084,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         resizeObserver.disconnect();
         clearStage();
         handPool.dispose();
-        assets.dispose();
+        assets?.dispose();
         mats.dispose();
         frostMat.dispose();
         mysteryMat.dispose();

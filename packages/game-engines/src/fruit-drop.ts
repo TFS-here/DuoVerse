@@ -8,14 +8,14 @@
  */
 
 export const FRUIT_IDS = [
-  "strawberry",
-  "orange",
   "apple",
   "lemon",
-  "plum",
   "kiwi",
-  "melon",
-  "peach",
+  "lime",
+  "pomegranate",
+  "pear",
+  "avocado",
+  "lychee",
 ] as const;
 
 export type FruitId = (typeof FRUIT_IDS)[number];
@@ -30,22 +30,6 @@ export interface FruitMeta {
 }
 
 export const FRUIT_META: Readonly<Record<FruitId, FruitMeta>> = {
-  strawberry: {
-    id: "strawberry",
-    label: "Strawberry",
-    color: "#E84D5F",
-    accent: "#FFD166",
-    leafColor: "#3D9A6B",
-    badge: "B",
-  },
-  orange: {
-    id: "orange",
-    label: "Orange",
-    color: "#F39237",
-    accent: "#FFD080",
-    leafColor: "#468C5A",
-    badge: "O",
-  },
   apple: {
     id: "apple",
     label: "Apple",
@@ -62,14 +46,6 @@ export const FRUIT_META: Readonly<Record<FruitId, FruitMeta>> = {
     leafColor: "#4E9A59",
     badge: "L",
   },
-  plum: {
-    id: "plum",
-    label: "Plum",
-    color: "#7E57C2",
-    accent: "#B89EE8",
-    leafColor: "#42855B",
-    badge: "P",
-  },
   kiwi: {
     id: "kiwi",
     label: "Kiwi",
@@ -78,21 +54,45 @@ export const FRUIT_META: Readonly<Record<FruitId, FruitMeta>> = {
     leafColor: "#509E46",
     badge: "K",
   },
-  melon: {
-    id: "melon",
-    label: "Melon",
-    color: "#3EA86B",
-    accent: "#1D5E3C",
-    leafColor: "#2D7A4E",
+  lime: {
+    id: "lime",
+    label: "Lime",
+    color: "#5EA63D",
+    accent: "#B9E87D",
+    leafColor: "#3D8040",
     badge: "M",
   },
-  peach: {
-    id: "peach",
-    label: "Peach",
-    color: "#F28B72",
-    accent: "#FFD3C0",
-    leafColor: "#4D9459",
-    badge: "C",
+  pomegranate: {
+    id: "pomegranate",
+    label: "Pomegranate",
+    color: "#A82A3E",
+    accent: "#E86C7E",
+    leafColor: "#4A8052",
+    badge: "P",
+  },
+  pear: {
+    id: "pear",
+    label: "Pear",
+    color: "#D4A857",
+    accent: "#F2D89B",
+    leafColor: "#5C8F4B",
+    badge: "R",
+  },
+  avocado: {
+    id: "avocado",
+    label: "Avocado",
+    color: "#3F5935",
+    accent: "#A4C977",
+    leafColor: "#2E4728",
+    badge: "V",
+  },
+  lychee: {
+    id: "lychee",
+    label: "Lychee",
+    color: "#D95D67",
+    accent: "#F7BAC0",
+    leafColor: "#468C58",
+    badge: "Y",
   },
 };
 
