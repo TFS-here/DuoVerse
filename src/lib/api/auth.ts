@@ -16,7 +16,7 @@ const SessionWithCsrfSchema = AuthSessionResponseSchema.extend({
 });
 
 const RegisterResponseSchema = SessionWithCsrfSchema.extend({
-  emailVerificationSent: z.literal(true),
+  emailVerificationSent: z.boolean(),
 });
 
 const OkResponseSchema = z.object({ ok: z.literal(true) });

@@ -182,7 +182,7 @@ export class AuthService {
     input: RegisterRequestDTO,
     meta: RequestMeta,
     previousRawSession?: string,
-  ): Promise<{ user: CurrentPlayerDTO; emailVerificationSent: true; sessionToken: string; expiresAt: Date }> {
+  ): Promise<{ user: CurrentPlayerDTO; emailVerificationSent: boolean; sessionToken: string; expiresAt: Date }> {
     await this.enforceRateLimit(
       "register",
       meta.ipAddress ?? "unknown",
@@ -237,7 +237,20 @@ export class AuthService {
       verificationExpiresAt: new Date(now.getTime() + EMAIL_VERIFY_TOKEN_TTL_MS),
     });
 
-    await this.emailSender.sendVerificationEmail(email, rawVerifyToken);
+    let emailVerificationSent = true;
+    try {
+      await this.emailSender.sendVerificationEmail(email, rawVerifyToken);
+    } catch {
+      emailVerificationSent = false;
+      await this.repo.recordAuditEvent({
+        userId: user.id,
+        eventType: "register_email_failed",
+        outcome: "failure",
+        requestId: meta.requestId,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+    }
 
     const previous = previousRawSession
       ? await this.repo.findActiveSessionByTokenHash(sha256Hex(previousRawSession), now)
@@ -257,11 +270,12 @@ export class AuthService {
       requestId: meta.requestId,
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
+      metadata: { emailVerificationSent },
     });
 
     return {
       user: toCurrentPlayerDto(user, now),
-      emailVerificationSent: true,
+      emailVerificationSent,
       sessionToken: rawSessionToken,
       expiresAt,
     };
@@ -434,7 +448,23 @@ export class AuthService {
       tokenHash: sha256Hex(rawToken),
       expiresAt: new Date(now.getTime() + EMAIL_VERIFY_TOKEN_TTL_MS),
     });
-    await this.emailSender.sendVerificationEmail(auth.user.email, rawToken);
+    try {
+      await this.emailSender.sendVerificationEmail(auth.user.email, rawToken);
+    } catch {
+      await this.repo.recordAuditEvent({
+        userId: auth.user.id,
+        eventType: "email_verification_resend_failed",
+        outcome: "failure",
+        requestId: meta.requestId,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw new ApiException({
+        status: HttpStatus.SERVICE_UNAVAILABLE,
+        code: "INTERNAL_ERROR",
+        message: "We couldn’t send the verification email right now. Please try again later.",
+      });
+    }
 
     await this.repo.recordAuditEvent({
       userId: auth.user.id,
@@ -504,15 +534,26 @@ export class AuthService {
         tokenHash: sha256Hex(rawToken),
         expiresAt: new Date(now.getTime() + PASSWORD_RESET_TOKEN_TTL_MS),
       });
-      await this.emailSender.sendPasswordResetEmail(found.email, rawToken);
-      await this.repo.recordAuditEvent({
-        userId: found.id,
-        eventType: "password_reset_requested",
-        outcome: "success",
-        requestId: meta.requestId,
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-      });
+      try {
+        await this.emailSender.sendPasswordResetEmail(found.email, rawToken);
+        await this.repo.recordAuditEvent({
+          userId: found.id,
+          eventType: "password_reset_requested",
+          outcome: "success",
+          requestId: meta.requestId,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+      } catch {
+        await this.repo.recordAuditEvent({
+          userId: found.id,
+          eventType: "password_reset_email_failed",
+          outcome: "failure",
+          requestId: meta.requestId,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+      }
     }
 
     return { ok: true };

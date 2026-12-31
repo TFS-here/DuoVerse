@@ -415,6 +415,35 @@ test("registration hashes password with Argon2id, enforces age policy, hides bir
   );
 });
 
+test("register still issues a session with emailVerificationSent=false when email delivery fails", async () => {
+  const repo = new InMemoryAuthRepository();
+  const limiter = new InMemoryRateLimiter();
+  const failingEmails: EmailSender = {
+    async sendVerificationEmail() {
+      throw new Error("Email delivery failed (HTTP 403).");
+    },
+    async sendPasswordResetEmail() {
+      throw new Error("Email delivery failed (HTTP 403).");
+    },
+  };
+  const service = new AuthService(repo, limiter, failingEmails, new CaptureRevocationPublisher());
+  const meta = { requestId: "req-email-fail", ipAddress: "127.0.0.1", userAgent: "node-test" };
+
+  const reg = await service.register(
+    { email: "newplayer@example.com", password: "StrongPassword123", birthDate: "2000-01-01", acceptedTerms: true },
+    meta,
+  );
+  assert.equal(reg.emailVerificationSent, false);
+  assert.equal(reg.user.emailVerified, false);
+  assert.ok(reg.sessionToken.length > 16);
+  assert.equal(repo.audits.some((e) => e.eventType === "register_email_failed"), true);
+
+  await assert.rejects(
+    () => service.resendVerification({ user: [...repo.users.values()][0]!, session: [...repo.sessions.values()][0]! }, meta),
+    (err: unknown) => err instanceof ApiException && err.getStatus() === 503 && err.message.includes("verification email"),
+  );
+});
+
 test("invalid credentials, account enumeration prevention, and rate limiting work", async () => {
   const { service, emails, meta } = makeHarness();
   await service.register(
