@@ -10,7 +10,9 @@ import { MockNotice } from "@/components/shared/mock-notice";
 import { Button } from "@/components/ui/button";
 import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import {
+  useAcceptDuoRequestMutation,
   useAcceptFriendRequestMutation,
+  useDeclineDuoRequestMutation,
   useDeclineFriendRequestMutation,
   useMarkAllNotificationsReadMutation,
   useMarkNotificationReadMutation,
@@ -54,6 +56,8 @@ export function NotificationsView() {
   const markAllMut = useMarkAllNotificationsReadMutation();
   const acceptReqMut = useAcceptFriendRequestMutation();
   const declineReqMut = useDeclineFriendRequestMutation();
+  const acceptDuoReqMut = useAcceptDuoRequestMutation();
+  const declineDuoReqMut = useDeclineDuoRequestMutation();
 
   if (!isMockMode && !authQuery.isLoading && !authQuery.data?.user) {
     return (
@@ -154,7 +158,9 @@ export function NotificationsView() {
         />
       ) : (
         <div className="divide-y divide-border-subtle overflow-hidden rounded-[var(--radius-lg)] bg-bg-surface">
-          {visible.map((item) => (
+          {visible.map((item) => {
+            const isDuoInvite = item.subtitle === "Mutual Duo invitation";
+            return (
             <article
               key={item.id}
               className={cn("p-4 sm:p-5", !item.read && "bg-bg-raised/40")}
@@ -190,7 +196,7 @@ export function NotificationsView() {
                   </div>
                 </div>
 
-                {!item.read && item.type !== "friend_request" && item.type !== "room_invite" && (
+                {!item.read && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -199,7 +205,14 @@ export function NotificationsView() {
                       if (isMockMode) {
                         markNotificationRead(item.id);
                       } else {
-                        void markReadMut.mutateAsync(item.id).catch(() => {});
+                        void markReadMut.mutateAsync(item.id).catch((err) => {
+                          pushToast(
+                            err instanceof DuoVerseApiError
+                              ? err.message
+                              : "Could not mark notification as read.",
+                            "error",
+                          );
+                        });
                       }
                     }}
                   >
@@ -212,7 +225,7 @@ export function NotificationsView() {
                 <div className="ml-[52px] mt-3 flex flex-wrap gap-2">
                   <Button
                     size="sm"
-                    loading={acceptReqMut.isPending}
+                    loading={isDuoInvite ? acceptDuoReqMut.isPending : acceptReqMut.isPending}
                     onClick={async () => {
                       if (isMockMode) {
                         const res = acceptFriendReq(item.actor!.uid);
@@ -223,9 +236,18 @@ export function NotificationsView() {
                       }
                       if (!item.requestId) return;
                       try {
-                        await acceptReqMut.mutateAsync(item.requestId);
+                        if (isDuoInvite) {
+                          await acceptDuoReqMut.mutateAsync(item.requestId);
+                        } else {
+                          await acceptReqMut.mutateAsync(item.requestId);
+                        }
                         await markReadMut.mutateAsync(item.id).catch(() => {});
-                        pushToast(`Accepted ${item.actor!.nickname}’s request`, "success");
+                        pushToast(
+                          isDuoInvite
+                            ? `${item.actor!.nickname} is now your Duo`
+                            : `Accepted ${item.actor!.nickname}’s request`,
+                          "success",
+                        );
                       } catch (err) {
                         pushToast(
                           err instanceof DuoVerseApiError ? err.message : "Could not accept request.",
@@ -239,7 +261,7 @@ export function NotificationsView() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    loading={declineReqMut.isPending}
+                    loading={isDuoInvite ? declineDuoReqMut.isPending : declineReqMut.isPending}
                     onClick={async () => {
                       if (isMockMode) {
                         const res = declineFriendReq(item.actor!.uid);
@@ -248,9 +270,13 @@ export function NotificationsView() {
                       }
                       if (!item.requestId) return;
                       try {
-                        await declineReqMut.mutateAsync(item.requestId);
+                        if (isDuoInvite) {
+                          await declineDuoReqMut.mutateAsync(item.requestId);
+                        } else {
+                          await declineReqMut.mutateAsync(item.requestId);
+                        }
                         await markReadMut.mutateAsync(item.id).catch(() => {});
-                        pushToast("Request declined", "info");
+                        pushToast(isDuoInvite ? "Duo invitation declined" : "Request declined", "info");
                       } catch (err) {
                         pushToast(
                           err instanceof DuoVerseApiError ? err.message : "Could not decline request.",
@@ -308,7 +334,8 @@ export function NotificationsView() {
                 </div>
               )}
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

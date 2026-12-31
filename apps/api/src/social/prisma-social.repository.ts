@@ -457,6 +457,10 @@ export class PrismaSocialRepository implements SocialRepository {
         create: { userLowUid: low, userHighUid: high },
         update: {},
       });
+      await tx.notification.updateMany({
+        where: { requestId, readAt: null },
+        data: { readAt: now },
+      });
       return { ok: true, request: { ...initial, status: "accepted", resolvedAt: now } };
     });
   }
@@ -483,6 +487,10 @@ export class PrismaSocialRepository implements SocialRepository {
         create: { userLowUid: low, userHighUid: high },
         update: {},
       });
+      await tx.notification.updateMany({
+        where: { requestId, readAt: null },
+        data: { readAt: now },
+      });
       return "accepted";
     });
   }
@@ -494,15 +502,22 @@ export class PrismaSocialRepository implements SocialRepository {
     nextStatus: "declined" | "cancelled",
     now: Date,
   ): Promise<boolean> {
-    const res = await this.prisma.friendRequest.updateMany({
-      where: {
-        id: requestId,
-        status: "pending",
-        [expectedActorField]: actorUid,
-      },
-      data: { status: nextStatus, resolvedAt: now },
+    return this.prisma.$transaction(async (tx) => {
+      const res = await tx.friendRequest.updateMany({
+        where: {
+          id: requestId,
+          status: "pending",
+          [expectedActorField]: actorUid,
+        },
+        data: { status: nextStatus, resolvedAt: now },
+      });
+      if (res.count !== 1) return false;
+      await tx.notification.updateMany({
+        where: { requestId, readAt: null },
+        data: { readAt: now },
+      });
+      return true;
     });
-    return res.count === 1;
   }
 
   async findActiveDuoForUser(userUid: string): Promise<DuoRecord | null> {
@@ -675,6 +690,10 @@ export class PrismaSocialRepository implements SocialRepository {
           throw error;
         }
 
+        await tx.notification.updateMany({
+          where: { requestId, readAt: null },
+          data: { readAt: now },
+        });
         return { ok: true, duo };
       });
     } catch (error) {
@@ -693,15 +712,22 @@ export class PrismaSocialRepository implements SocialRepository {
     nextStatus: "declined" | "cancelled",
     now: Date,
   ): Promise<boolean> {
-    const res = await this.prisma.duoRequest.updateMany({
-      where: {
-        id: requestId,
-        status: "pending",
-        [expectedActorField]: actorUid,
-      },
-      data: { status: nextStatus, resolvedAt: now },
+    return this.prisma.$transaction(async (tx) => {
+      const res = await tx.duoRequest.updateMany({
+        where: {
+          id: requestId,
+          status: "pending",
+          [expectedActorField]: actorUid,
+        },
+        data: { status: nextStatus, resolvedAt: now },
+      });
+      if (res.count !== 1) return false;
+      await tx.notification.updateMany({
+        where: { requestId, readAt: null },
+        data: { readAt: now },
+      });
+      return true;
     });
-    return res.count === 1;
   }
 
   async endActiveDuo(actorUid: string, now: Date, cooldownUntil: Date): Promise<boolean> {

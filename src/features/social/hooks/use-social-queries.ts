@@ -29,7 +29,7 @@ import {
   updateSettingsWithApi,
 } from "@/lib/api/social";
 import { isMockMode } from "@/lib/env";
-import type { ReportReason, SettingsDTO } from "@duoverse/contracts";
+import type { NotificationsResponseDTO, ReportReason, SettingsDTO } from "@duoverse/contracts";
 
 export const SOCIAL_QUERY_KEYS = {
   friends: ["friends"] as const,
@@ -240,8 +240,32 @@ export function useMarkNotificationReadMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: markNotificationReadWithApi,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    onSuccess: (res, id) => {
+      queryClient.setQueriesData<NotificationsResponseDTO>(
+        { queryKey: SOCIAL_QUERY_KEYS.notifications("all") },
+        (current) =>
+          current
+            ? {
+                ...current,
+                unreadCount: res.unreadCount,
+                items: current.items.map((item) =>
+                  item.id === id ? { ...item, read: true } : item,
+                ),
+              }
+            : current,
+      );
+      queryClient.setQueriesData<NotificationsResponseDTO>(
+        { queryKey: SOCIAL_QUERY_KEYS.notifications("unread") },
+        (current) =>
+          current
+            ? {
+                ...current,
+                unreadCount: res.unreadCount,
+                items: current.items.filter((item) => item.id !== id),
+              }
+            : current,
+      );
+      return queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
   });
 }
@@ -251,7 +275,22 @@ export function useMarkAllNotificationsReadMutation() {
   return useMutation({
     mutationFn: markAllNotificationsReadWithApi,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      queryClient.setQueriesData<NotificationsResponseDTO>(
+        { queryKey: SOCIAL_QUERY_KEYS.notifications("all") },
+        (current) =>
+          current
+            ? {
+                ...current,
+                unreadCount: 0,
+                items: current.items.map((item) => ({ ...item, read: true })),
+              }
+            : current,
+      );
+      queryClient.setQueriesData<NotificationsResponseDTO>(
+        { queryKey: SOCIAL_QUERY_KEYS.notifications("unread") },
+        (current) => (current ? { ...current, unreadCount: 0, items: [] } : current),
+      );
+      return queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
   });
 }

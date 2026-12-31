@@ -10,8 +10,11 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useLogout } from "@/features/auth/hooks/use-logout";
 import {
+  useAcceptDuoRequestMutation,
   useAcceptFriendRequestMutation,
+  useDeclineDuoRequestMutation,
   useDeclineFriendRequestMutation,
+  useMarkAllNotificationsReadMutation,
   useMarkNotificationReadMutation,
 } from "@/features/social/hooks/use-social-queries";
 import { extractRoomCodeFromInvite } from "@/features/social/social-mappers";
@@ -59,9 +62,13 @@ export function TopBar({
   const acceptFriendReq = useSocialStore((s) => s.acceptFriendReq);
   const declineFriendReq = useSocialStore((s) => s.declineFriendReq);
   const markNotificationRead = useSocialStore((s) => s.markNotificationRead);
+  const markAllNotificationsRead = useSocialStore((s) => s.markAllNotificationsRead);
   const acceptFriendReqMut = useAcceptFriendRequestMutation();
   const declineFriendReqMut = useDeclineFriendRequestMutation();
+  const acceptDuoReqMut = useAcceptDuoRequestMutation();
+  const declineDuoReqMut = useDeclineDuoRequestMutation();
   const markNotificationReadMut = useMarkNotificationReadMutation();
+  const markAllNotificationsReadMut = useMarkAllNotificationsReadMutation();
   const setActiveRoom = useInviteBannerStore((s) => s.setActiveRoom);
   const initRoom = useRoomSessionStore((s) => s.initRoom);
 
@@ -144,13 +151,40 @@ export function TopBar({
               <h2 className="text-[17px] font-semibold leading-6 text-text-primary sm:text-[18px]">
                 Notifications
               </h2>
-              <Link
-                href={ROUTES.notifications}
-                onClick={closePopover}
-                className="text-xs font-semibold text-primary hover:underline"
-              >
-                See all
-              </Link>
+              <div className="flex items-center gap-3">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={markAllNotificationsReadMut.isPending}
+                    onClick={async () => {
+                      if (isMockMode) {
+                        markAllNotificationsRead();
+                        return;
+                      }
+                      try {
+                        await markAllNotificationsReadMut.mutateAsync();
+                      } catch (err) {
+                        pushToast(
+                          err instanceof DuoVerseApiError
+                            ? err.message
+                            : "Could not mark notifications as read.",
+                          "error",
+                        );
+                      }
+                    }}
+                    className="text-xs font-medium text-text-secondary hover:text-text-primary hover:underline disabled:opacity-50"
+                  >
+                    Mark all read
+                  </button>
+                )}
+                <Link
+                  href={ROUTES.notifications}
+                  onClick={closePopover}
+                  className="text-xs font-semibold text-primary hover:underline"
+                >
+                  See all
+                </Link>
+              </div>
             </div>
 
             {notifications.length === 0 ? (
@@ -159,27 +193,65 @@ export function TopBar({
               </p>
             ) : (
               <div className="mt-1 divide-y divide-border-subtle">
-                {notifications.slice(0, 10).map((item) => (
-                  <div key={item.id} className="py-3 first:pt-2 last:pb-0">
+                {notifications.slice(0, 10).map((item) => {
+                  const isDuoInvite = item.subtitle === "Mutual Duo invitation";
+                  return (
+                  <div
+                    key={item.id}
+                    className={`py-3 first:pt-2 last:pb-0 ${!item.read ? "bg-bg-raised/30 -mx-2 px-2 rounded-[var(--radius-sm)]" : ""}`}
+                  >
                     <div className="flex items-center gap-3">
                       {item.actor && (
                         <Avatar avatar={item.actor.avatar} label={item.actor.nickname} size={40} />
                       )}
                       <div className="min-w-0 flex-1">
-                        <b className="block truncate text-sm font-bold leading-5 text-text-primary">
-                          {item.title}
-                        </b>
+                        <div className="flex items-center gap-1.5">
+                          <b className="truncate text-sm font-bold leading-5 text-text-primary">
+                            {item.title}
+                          </b>
+                          {!item.read && (
+                            <span
+                              aria-label="Unread"
+                              className="h-2 w-2 shrink-0 rounded-full bg-primary"
+                            />
+                          )}
+                        </div>
                         <span className="dv-mono block truncate text-xs font-medium leading-4 text-text-muted">
                           {item.subtitle}
                         </span>
                       </div>
+                      {!item.read &&
+                        !(item.type === "friend_request" && item.actor && item.requestId) &&
+                        !(item.type === "room_invite" && !item.roomClosed) && (
+                          <button
+                            type="button"
+                            disabled={markNotificationReadMut.isPending}
+                            onClick={() => {
+                              if (isMockMode) {
+                                markNotificationRead(item.id);
+                              } else {
+                                void markNotificationReadMut.mutateAsync(item.id).catch((err) => {
+                                  pushToast(
+                                    err instanceof DuoVerseApiError
+                                      ? err.message
+                                      : "Could not mark notification as read.",
+                                    "error",
+                                  );
+                                });
+                              }
+                            }}
+                            className="shrink-0 text-xs font-semibold text-primary hover:underline disabled:opacity-50"
+                          >
+                            Read
+                          </button>
+                        )}
                     </div>
 
                     {item.type === "friend_request" && item.actor && (
                       <div className="ml-[52px] mt-2 flex gap-2">
                         <Button
                           size="sm"
-                          loading={acceptFriendReqMut.isPending}
+                          loading={isDuoInvite ? acceptDuoReqMut.isPending : acceptFriendReqMut.isPending}
                           onClick={async () => {
                             if (isMockMode) {
                               const res = acceptFriendReq(item.actor!.uid);
@@ -193,9 +265,18 @@ export function TopBar({
                               }
                             } else if (item.requestId) {
                               try {
-                                await acceptFriendReqMut.mutateAsync(item.requestId);
+                                if (isDuoInvite) {
+                                  await acceptDuoReqMut.mutateAsync(item.requestId);
+                                } else {
+                                  await acceptFriendReqMut.mutateAsync(item.requestId);
+                                }
                                 await markNotificationReadMut.mutateAsync(item.id).catch(() => {});
-                                pushToast(`Accepted ${item.actor!.nickname}’s request`, "success");
+                                pushToast(
+                                  isDuoInvite
+                                    ? `${item.actor!.nickname} is now your Duo`
+                                    : `Accepted ${item.actor!.nickname}’s request`,
+                                  "success",
+                                );
                               } catch (err) {
                                 pushToast(
                                   err instanceof DuoVerseApiError
@@ -213,7 +294,7 @@ export function TopBar({
                         <Button
                           size="sm"
                           variant="secondary"
-                          loading={declineFriendReqMut.isPending}
+                          loading={isDuoInvite ? declineDuoReqMut.isPending : declineFriendReqMut.isPending}
                           onClick={async () => {
                             if (isMockMode) {
                               const res = declineFriendReq(item.actor!.uid);
@@ -222,9 +303,16 @@ export function TopBar({
                               }
                             } else if (item.requestId) {
                               try {
-                                await declineFriendReqMut.mutateAsync(item.requestId);
+                                if (isDuoInvite) {
+                                  await declineDuoReqMut.mutateAsync(item.requestId);
+                                } else {
+                                  await declineFriendReqMut.mutateAsync(item.requestId);
+                                }
                                 await markNotificationReadMut.mutateAsync(item.id).catch(() => {});
-                                pushToast("Friend request declined", "info");
+                                pushToast(
+                                  isDuoInvite ? "Duo invitation declined" : "Friend request declined",
+                                  "info",
+                                );
                               } catch (err) {
                                 pushToast(
                                   err instanceof DuoVerseApiError
@@ -290,7 +378,8 @@ export function TopBar({
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </PopoverContent>

@@ -318,6 +318,9 @@ class InMemorySocialRepository implements SocialRepository {
     r.resolvedAt = now;
     const [low, high] = orderUidPair(r.senderUid, r.recipientUid);
     this.friendships.add(`${low}:${high}`);
+    for (const n of this.notifications.values()) {
+      if (n.requestId === id && n.readAt === null) n.readAt = now;
+    }
     return { ok: true as const, request: r };
   }
   async acceptMutualFriendRequestAtomic(id: string, a: string, b: string, now: Date) {
@@ -328,6 +331,9 @@ class InMemorySocialRepository implements SocialRepository {
     r.resolvedAt = now;
     const [low, high] = orderUidPair(a, b);
     this.friendships.add(`${low}:${high}`);
+    for (const n of this.notifications.values()) {
+      if (n.requestId === id && n.readAt === null) n.readAt = now;
+    }
     return "accepted" as const;
   }
   async resolveFriendRequest(
@@ -341,6 +347,9 @@ class InMemorySocialRepository implements SocialRepository {
     if (!r || r.status !== "pending" || r[field] !== actorUid) return false;
     r.status = nextStatus;
     r.resolvedAt = now;
+    for (const n of this.notifications.values()) {
+      if (n.requestId === id && n.readAt === null) n.readAt = now;
+    }
     return true;
   }
   async findActiveDuoForUser(uid: string) {
@@ -479,6 +488,9 @@ class InMemorySocialRepository implements SocialRepository {
     this.duos.set(duo.id, duo);
     this.activeDuoSlots.set(low, duo.id);
     this.activeDuoSlots.set(high, duo.id);
+    for (const n of this.notifications.values()) {
+      if (n.requestId === id && n.readAt === null) n.readAt = now;
+    }
     return { ok: true as const, duo };
   }
   async resolveDuoRequest(
@@ -492,6 +504,9 @@ class InMemorySocialRepository implements SocialRepository {
     if (!r || r.status !== "pending" || r[field] !== actorUid) return false;
     r.status = nextStatus;
     r.resolvedAt = now;
+    for (const n of this.notifications.values()) {
+      if (n.requestId === id && n.readAt === null) n.readAt = now;
+    }
     return true;
   }
   async endActiveDuo(actorUid: string, now: Date, cooldownUntil: Date) {
@@ -841,7 +856,7 @@ test("privacy rules hide hasOtherDuo from strangers, never fabricate presence, f
 });
 
 test("UUID validation, report audit & pagination, idempotent mark-read, and cursor pagination work", async () => {
-  const { repo, service, alice, bob } = setup();
+  const { repo, service, alice, bob, dave } = setup();
 
   // Controller rejects invalid UUID params with 400 VALIDATION_ERROR
   const reqMock = { auth: { user: { uid: alice.uid, nickname: "Alice" } } } as AuthenticatedRequest;
@@ -901,6 +916,12 @@ test("UUID validation, report audit & pagination, idempotent mark-read, and curs
   const m2 = await service.markNotificationRead(alice.uid, n1.id);
   assert.equal(m1.read, true);
   assert.equal(m2.read, true);
+
+  // Resolving a friend request auto-marks its notification read so unreadCount drops immediately
+  const reqD = await service.sendFriendRequest(bob.uid, dave.uid, "Bob");
+  assert.equal((await service.listNotifications(dave.uid, "unread")).unreadCount, 1);
+  await service.declineFriendRequest(dave.uid, sentId(reqD));
+  assert.equal((await service.listNotifications(dave.uid, "unread")).unreadCount, 0);
 
   // Other user cannot mark Alice's notification read
   await assert.rejects(
@@ -1020,6 +1041,9 @@ test("PrismaSocialRepository.acceptDuoRequestAtomic rolls back full transaction 
               state.duos.set(duo.id, duo);
               return duo;
             },
+          },
+          notification: {
+            updateMany: async () => ({ count: 0 }),
           },
         };
         try {
