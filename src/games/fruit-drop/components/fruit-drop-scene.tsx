@@ -11,9 +11,14 @@ import {
   buildLevelFruits,
   computeComboPoints,
   computeStarRating,
+  findAdjacentTrayMatchIndex,
+  FRUIT_DROP_TRAY_CAPACITY,
   FRUIT_DROP_WORLD,
   FRUIT_META,
   getFruitDropLevel,
+  getTraySlotX,
+  removeAdjacentTrayPair,
+  tryAppendToTray,
   type BoosterKind,
   type FruitDropUndoSnapshot,
   type GeneratedFruitNode,
@@ -41,6 +46,9 @@ export interface FruitDropHudSnapshot {
   comboMax: number;
   remainingFruits: number;
   totalFruits: number;
+  trayCount: number;
+  trayCapacity: number;
+  trayColors: string[];
   overflowSeconds: number;
   status: "loading" | "playing" | "cleared" | "failed";
   stars: 1 | 2 | 3;
@@ -475,7 +483,32 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
       const rivetGeo = new THREE.SphereGeometry(0.046, 10, 8);
       rivetGeo.scale(1, 1, 0.5);
 
-      // Live level & camera interaction state
+      // Glossy liquid juice splash puddle inside the bottom of the 4-slot glass vessel
+      const juiceSplashGeo = new THREE.CircleGeometry(0.72, 24);
+      const juiceSplashMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const juiceSplashMesh = new THREE.Mesh(juiceSplashGeo, juiceSplashMat);
+      juiceSplashMesh.position.set(0, FRUIT_DROP_WORLD.pitFloorY + 0.34, 0.36);
+      juiceSplashMesh.scale.set(1.4, 0.52, 1);
+      juiceSplashMesh.visible = false;
+      scene.add(juiceSplashMesh);
+      let juiceSplashTimer = 0;
+
+      // Live level & 4-slot tray state
+      interface UndoState {
+        nodes: FruitDropUndoSnapshot[];
+        trayIds: string[];
+        score: number;
+      }
+      interface DelayedRelease {
+        id: string;
+        sideBias: number;
+        timer: number;
+      }
       let activeLevel = levelNumber;
       let physics: FruitDropPhysicsWorld | null = null;
       const visuals = new Map<string, FruitVisual>();
@@ -484,7 +517,12 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
       const ropeMeshes = new Map<string, THREE.Mesh>();
       const levelOwnedGeos: THREE.BufferGeometry[] = [];
       const matchAnims: ActiveMatchAnim[] = [];
-      const undoStack: FruitDropUndoSnapshot[][] = [];
+      const delayedReleases: DelayedRelease[] = [];
+      let trayIds: string[] = [];
+      let pendingMatchTimer = 0;
+      let overflowAnimId: string | null = null;
+      let overflowAnimTimer = 0;
+      const undoStack: UndoState[] = [];
       let totalFruits = 0;
       let score = 0;
       let combo = 0;
@@ -492,7 +530,6 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
       let lastMatchTime = -999;
       let overflowTimer = 0;
       let overflowEverTriggered = false;
-      let lastOverflowBeep = -1;
       let status: FruitDropHudSnapshot["status"] = "loading";
       let boosters: Record<BoosterKind, number> = { magnet: 2, shuffle: 2, bomb: 1, undo: 3 };
       let shakeIntensity = 0;
@@ -517,6 +554,10 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
           : 0;
         const remainingBoosters =
           boosters.magnet + boosters.shuffle + boosters.bomb + boosters.undo;
+        const trayColors = trayIds
+          .map((tid) => physics?.fruits.get(tid))
+          .filter((f): f is SimFruitBody => Boolean(f && !f.removed && !f.matching))
+          .map((f) => FRUIT_META[f.fruitId].color);
         onHudRef.current({
           level: spec.level,
           title: spec.title,
@@ -526,6 +567,9 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
           comboMax,
           remainingFruits,
           totalFruits,
+          trayCount: trayColors.length,
+          trayCapacity: FRUIT_DROP_TRAY_CAPACITY,
+          trayColors,
           overflowSeconds: overflowTimer,
           status,
           stars: computeStarRating(overflowEverTriggered, comboMax, remainingBoosters),
@@ -583,6 +627,13 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         railMeshes.length = 0;
         ropeMeshes.clear();
         matchAnims.length = 0;
+        delayedReleases.length = 0;
+        trayIds = [];
+        pendingMatchTimer = 0;
+        overflowAnimId = null;
+        overflowAnimTimer = 0;
+        juiceSplashMesh.visible = false;
+        juiceSplashTimer = 0;
         while (stageGroup.children.length > 0) {
           stageGroup.remove(stageGroup.children[0]!);
         }
@@ -796,7 +847,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         baseLedge.updateMatrix();
         stageGroup.add(baseLedge);
 
-        // Recessed brass/oak pit floor cushion inside the crystal vessel
+        // Recessed brass/oak pit floor cushion inside the compact 4-slot crystal vessel
         const pitFloorMat = new THREE.Mesh(
           trackLevelGeo(new RoundedBoxGeometry(pitHalfWidth * 2 - 0.06, 0.16, 0.96, 2, 0.04)),
           orchardMats.pitCushion,
@@ -804,6 +855,22 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         pitFloorMat.position.set(0, pitFloorY - 0.02, 0);
         pitFloorMat.receiveShadow = true;
         stageGroup.add(pitFloorMat);
+
+        // 4 subtle recessed slot cradles + 3 short satin-brass divider fins so players count 1-2-3-4 at a glance
+        const dividerGeo = trackLevelGeo(new RoundedBoxGeometry(0.055, 0.36, 0.72, 2, 0.02));
+        const cradleGeo = trackLevelGeo(new RoundedBoxGeometry(0.76, 0.045, 0.74, 2, 0.018));
+        for (let i = 0; i < FRUIT_DROP_TRAY_CAPACITY; i += 1) {
+          const sx = getTraySlotX(i);
+          const cradle = new THREE.Mesh(cradleGeo, orchardMats.walnutFrame);
+          cradle.position.set(sx, pitFloorY + 0.075, 0);
+          cradle.receiveShadow = true;
+          stageGroup.add(cradle);
+          if (i < FRUIT_DROP_TRAY_CAPACITY - 1) {
+            const divider = new THREE.Mesh(dividerGeo, orchardMats.brassAccent);
+            divider.position.set((sx + getTraySlotX(i + 1)) / 2, pitFloorY + 0.24, 0.04);
+            stageGroup.add(divider);
+          }
+        }
 
         // Chamfered side & funnel guide rails with inlaid brass glide strips
         const glassH = pitMouthY - pitFloorY + 0.56;
@@ -909,7 +976,6 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         comboMax = 0;
         overflowTimer = 0;
         overflowEverTriggered = false;
-        lastOverflowBeep = -1;
         maxSlotY = nodes.reduce((m, n) => Math.max(m, n.y), 3.55);
         lastActionFocusY = maxSlotY;
         undoStack.length = 0;
@@ -921,10 +987,13 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
 
       const saveUndoSnapshot = () => {
         if (!physics) return;
-        const snap: FruitDropUndoSnapshot[] = [];
+        const nodes: FruitDropUndoSnapshot[] = [];
+        const traySet = new Set(trayIds);
         for (const f of physics.fruits.values()) {
-          if (f.removed || f.matching || f.released) continue;
-          snap.push({
+          if (f.removed || f.matching) continue;
+          // Save unreleased rack fruits and captured tray fruits cleanly
+          if (f.released && !f.inTray) continue;
+          nodes.push({
             id: f.id,
             x: f.currX,
             y: f.currY,
@@ -933,9 +1002,10 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
             iceHitsRemaining: f.iceHitsRemaining,
             ropePartnerId: f.ropePartnerId,
             mysteryHidden: f.mysteryHidden,
+            inTray: traySet.has(f.id),
           });
         }
-        undoStack.push(snap);
+        undoStack.push({ nodes, trayIds: [...trayIds], score });
         if (undoStack.length > 8) undoStack.shift();
       };
 
@@ -950,10 +1020,8 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         if (f.ropePartnerId) {
           const partner = physics.fruits.get(f.ropePartnerId);
           if (partner && !partner.released && !partner.removed) {
-            const pVis = visuals.get(partner.id);
-            if (pVis) pVis.shadowDisc.visible = false;
-            physics.releaseFruit(partner.id, -sideBias);
-            spawnRipple(partner.currX, partner.currY, 0xf0b150, 0.9, 0.35);
+            // Release roped partner slightly later so fruits enter slots sequentially cleanly
+            delayedReleases.push({ id: partner.id, sideBias: -sideBias, timer: 0.24 });
           }
           syncRopeMeshes();
         }
@@ -963,12 +1031,13 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         if (!physics || a.removed || b.removed || a.matching || b.matching) return;
         physics.freezeForMatch(a.id);
         physics.freezeForMatch(b.id);
+        trayIds = trayIds.filter((tid) => tid !== a.id && tid !== b.id);
         const nowSec = worldElapsed;
-        combo = nowSec - lastMatchTime <= 2.4 ? combo + 1 : 1;
+        combo = nowSec - lastMatchTime <= 2.8 ? combo + 1 : 1;
         lastMatchTime = nowSec;
         comboMax = Math.max(comboMax, combo);
         score += computeComboPoints(combo);
-        shakeIntensity = Math.min(0.12, 0.04 + combo * 0.014);
+        shakeIntensity = Math.min(0.14, 0.045 + combo * 0.016);
         lastActionFocusY = (a.currY + b.currY) / 2;
         lastActionTime = worldElapsed;
         audio.playMatch(combo);
@@ -987,6 +1056,17 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
           color: assets ? assets.getJuiceColor(a.fruitId) : new THREE.Color(0xffffff),
         });
         emitHud();
+      };
+
+      const checkAndTriggerAdjacentTrayMatch = (): boolean => {
+        if (!physics || matchAnims.length > 0) return false;
+        const trayItems = trayIds
+          .map((tid) => physics!.fruits.get(tid))
+          .filter((f): f is SimFruitBody => Boolean(f && !f.removed && !f.matching));
+        const res = removeAdjacentTrayPair(trayItems);
+        if (!res) return false;
+        startMatchPair(res.matched[0], res.matched[1]);
+        return true;
       };
 
       const removeFruitVisual = (id: string) => {
@@ -1010,13 +1090,31 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
           const snap = undoStack.pop();
           if (!snap) return;
           boosters.undo -= 1;
-          const nodes: GeneratedFruitNode[] = snap.map((s) => ({
+          const nodes: GeneratedFruitNode[] = snap.nodes.map((s) => ({
             ...s,
             radius: FRUIT_DROP_WORLD.fruitRadius,
           }));
           totalFruits = Math.max(totalFruits, nodes.length);
+          score = snap.score;
           overflowTimer = 0;
           rebuildWorldFromNodes(activeLevel, nodes);
+          trayIds = snap.trayIds.filter((tid) => Boolean(physics?.fruits.get(tid)));
+          trayIds.forEach((tid, slotIdx) => {
+            const tx = getTraySlotX(slotIdx);
+            const ty = FRUIT_DROP_WORLD.slotRestY;
+            physics?.placeRestoredInTray(tid, tx, ty);
+            const vis = visuals.get(tid);
+            if (vis) {
+              vis.shadowDisc.visible = false;
+              vis.root.position.set(tx, ty, 0);
+              if (vis.iceMesh) vis.iceMesh.visible = false;
+              if (vis.mysteryMesh) {
+                vis.mysteryMesh.visible = false;
+                vis.model.visible = true;
+              }
+            }
+          });
+          syncRopeMeshes();
           emitHud();
           return;
         }
@@ -1026,7 +1124,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
           boosters.shuffle -= 1;
           physics.shuffleFruitTypes();
           for (const f of physics.fruits.values()) {
-            if (f.removed || f.matching) continue;
+            if (f.removed || f.matching || f.inTray) continue;
             const vis = visuals.get(f.id);
             if (!vis) continue;
             vis.root.remove(vis.model);
@@ -1041,7 +1139,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         }
 
         if (kind === "magnet" || kind === "bomb") {
-          const pair = physics.findAnyRemainingPair();
+          const pair = physics.findAnyRemainingPair(trayIds);
           if (!pair) return;
           boosters[kind] -= 1;
           const [a, b] = pair;
@@ -1064,6 +1162,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
             spawnRipple((a.currX + b.currX) / 2, (a.currY + b.currY) / 2, 0xf0b150, 1.85, 0.5);
           }
           startMatchPair(a, b);
+          pendingMatchTimer = 0.26;
           syncRopeMeshes();
           emitHud();
         }
@@ -1207,7 +1306,23 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
 
             handPool.update(deltaSec);
 
-            let activePitCount = 0;
+            // Process staggered roped-partner drops
+            for (let i = delayedReleases.length - 1; i >= 0; i -= 1) {
+              const dr = delayedReleases[i]!;
+              dr.timer -= deltaSec;
+              if (dr.timer <= 0) {
+                delayedReleases.splice(i, 1);
+                const pf = physics?.fruits.get(dr.id);
+                if (pf && !pf.released && !pf.removed) {
+                  const pVis = visuals.get(pf.id);
+                  if (pVis) pVis.shadowDisc.visible = false;
+                  physics?.releaseFruit(pf.id, dr.sideBias);
+                  spawnRipple(pf.currX, pf.currY, 0xf0b150, 0.9, 0.35);
+                }
+              }
+            }
+
+            let activePitCount = trayIds.length;
             if (physics) {
               const alpha = physics.step(deltaSec, {
                 onWallClack: (speed) => audio.playClack(speed),
@@ -1227,14 +1342,98 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
                 if (m) m.position.set(rb.x, rb.y, 0);
               });
 
+              // Capture falling fruits reaching the 4-slot glass vessel mouth
+              if (status === "playing") {
+                const entries = physics.getTrayEntryCandidates();
+                for (const entrant of entries) {
+                  const trayItems = trayIds
+                    .map((tid) => physics!.fruits.get(tid))
+                    .filter((x): x is SimFruitBody => Boolean(x && !x.removed && !x.matching));
+                  // Wait briefly if a pair is currently popping so players never lose unfairly mid-juice
+                  if (
+                    trayItems.length >= FRUIT_DROP_TRAY_CAPACITY &&
+                    (matchAnims.length > 0 || findAdjacentTrayMatchIndex(trayItems) !== -1)
+                  ) {
+                    continue;
+                  }
+                  const attempt = tryAppendToTray(trayIds, entrant.id, FRUIT_DROP_TRAY_CAPACITY);
+                  if (!attempt.ok) {
+                    // 5th fruit overflows the 4-slot vessel -> LOSE!
+                    physics.captureIntoTray(entrant.id);
+                    overflowAnimId = entrant.id;
+                    overflowAnimTimer = 0;
+                    overflowEverTriggered = true;
+                    overflowTimer = 1;
+                    status = "failed";
+                    dangerRimMat.uniforms.uIntensity!.value = 1;
+                    audio.playFail();
+                    emitHud();
+                    break;
+                  }
+                  physics.captureIntoTray(entrant.id);
+                  trayIds = attempt.tray;
+                  const vis = visuals.get(entrant.id);
+                  if (vis) {
+                    if (vis.mysteryMesh) {
+                      vis.mysteryMesh.visible = false;
+                      vis.model.visible = true;
+                    }
+                    vis.squash = 0.24;
+                    vis.squashVel = -1.4;
+                  }
+                  audio.playClack(3.2);
+                  // Let the player clearly see two adjacent fruits touch before they turn to juice
+                  pendingMatchTimer = 0.18;
+                  emitHud();
+                }
+
+                // Trigger adjacent-pair juice match (and chain cascades!) after settle delay
+                if (matchAnims.length === 0 && pendingMatchTimer > 0) {
+                  pendingMatchTimer -= deltaSec;
+                  if (pendingMatchTimer <= 0) {
+                    const matched = checkAndTriggerAdjacentTrayMatch();
+                    if (matched) pendingMatchTimer = 0.22;
+                  }
+                }
+
+                // Rim indicator: calm at 0-2/4, amber warning at 3/4, coral pulse at 4/4!
+                const targetDanger =
+                  trayIds.length >= 4 ? 0.85 : trayIds.length === 3 ? 0.34 : 0;
+                dangerRimMat.uniforms.uIntensity!.value = targetDanger;
+              }
+
+              activePitCount = trayIds.length;
+              const slotDamp = 1 - Math.exp(-13.5 * deltaSec);
+              trayIds.forEach((tid, slotIdx) => {
+                const f = physics!.fruits.get(tid);
+                if (!f || f.removed || f.matching) return;
+                const tx = getTraySlotX(slotIdx);
+                const ty = FRUIT_DROP_WORLD.slotRestY;
+                f.currX += (tx - f.currX) * slotDamp;
+                f.currY += (ty - f.currY) * slotDamp;
+                f.currAngle += (0 - f.currAngle) * slotDamp;
+                f.prevX = f.currX;
+                f.prevY = f.currY;
+                f.prevAngle = f.currAngle;
+              });
+
+              if (overflowAnimId) {
+                overflowAnimTimer += deltaSec;
+                const of = physics.fruits.get(overflowAnimId);
+                if (of) {
+                  const lift = Math.sin(Math.min(1, overflowAnimTimer * 2.5) * Math.PI) * 0.45;
+                  of.currY = FRUIT_DROP_WORLD.pitMouthY + 0.32 + lift;
+                  of.prevY = of.currY;
+                }
+              }
+
               for (const f of physics.fruits.values()) {
                 if (f.removed || f.matching) continue;
-                if (f.released) activePitCount += 1;
                 const vis = visuals.get(f.id);
                 if (!vis) continue;
-                const ix = f.prevX + (f.currX - f.prevX) * alpha;
-                const iy = f.prevY + (f.currY - f.prevY) * alpha;
-                const ia = f.prevAngle + (f.currAngle - f.prevAngle) * alpha;
+                const ix = f.inTray ? f.currX : f.prevX + (f.currX - f.prevX) * alpha;
+                const iy = f.inTray ? f.currY : f.prevY + (f.currY - f.prevY) * alpha;
+                const ia = f.inTray ? f.currAngle : f.prevAngle + (f.currAngle - f.prevAngle) * alpha;
                 const isHovered = !f.released && hoveredFruitId === f.id;
                 const hoverTarget = isHovered ? 1 : 0;
                 vis.hoverAmt += (hoverTarget - vis.hoverAmt) * (1 - Math.exp(-16 * deltaSec));
@@ -1262,33 +1461,6 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
               }
 
               if (!hoveredFruitId) hoverHalo.visible = false;
-
-              if (status === "playing") {
-                const pair = physics.findTouchingPair();
-                if (pair) startMatchPair(pair[0], pair[1]);
-
-                if (physics.isOverflowing()) {
-                  overflowTimer += deltaSec;
-                  const secInt = Math.floor(overflowTimer);
-                  if (secInt !== lastOverflowBeep) {
-                    lastOverflowBeep = secInt;
-                    overflowEverTriggered = true;
-                    audio.playOverflowTick();
-                  }
-                  if (overflowTimer >= FRUIT_DROP_WORLD.overflowFailSeconds) {
-                    status = "failed";
-                    audio.playFail();
-                    emitHud();
-                  }
-                } else {
-                  overflowTimer = Math.max(0, overflowTimer - deltaSec * 1.8);
-                  lastOverflowBeep = -1;
-                }
-                dangerRimMat.uniforms.uIntensity!.value = Math.min(
-                  1,
-                  overflowTimer / FRUIT_DROP_WORLD.overflowFailSeconds,
-                );
-              }
             }
 
             // Animate active magnetic pair matches
@@ -1316,11 +1488,17 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
                 visB.root.scale.setScalar(1 + Math.sin(p * Math.PI) * 0.28 - p * 0.35);
               }
               if (p >= 1) {
-                spawnBurst(anim.midX, anim.midY, anim.color, quality.tier === "high" ? 20 : 10);
-                spawnRipple(anim.midX, anim.midY, anim.color.getHex(), 1.4, 0.48);
+                spawnBurst(anim.midX, anim.midY, anim.color, quality.tier === "high" ? 26 : 14);
+                spawnRipple(anim.midX, anim.midY, anim.color.getHex(), 1.55, 0.52);
+                // Flash juicy translucent splash inside the glass vessel bottom
+                juiceSplashMesh.visible = true;
+                juiceSplashMesh.position.set(anim.midX, FRUIT_DROP_WORLD.pitFloorY + 0.36, 0.34);
+                juiceSplashMat.color.copy(anim.color);
+                juiceSplashTimer = 0.55;
                 removeFruitVisual(anim.aId);
                 removeFruitVisual(anim.bId);
                 matchAnims.splice(i, 1);
+                pendingMatchTimer = 0.22;
 
                 const remaining = physics
                   ? [...physics.fruits.values()].filter((f) => !f.removed && !f.matching).length
@@ -1331,6 +1509,15 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
                 }
                 emitHud();
               }
+            }
+
+            // Fade juice puddle splash smoothly
+            if (juiceSplashTimer > 0) {
+              juiceSplashTimer = Math.max(0, juiceSplashTimer - deltaSec);
+              const jp = juiceSplashTimer / 0.55;
+              juiceSplashMat.opacity = jp * 0.52;
+              juiceSplashMesh.scale.set(1.25 + (1 - jp) * 0.65, 0.45 + (1 - jp) * 0.22, 1);
+              if (juiceSplashTimer <= 0) juiceSplashMesh.visible = false;
             }
 
             // Update pooled InstancedMesh droplets
@@ -1478,6 +1665,8 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         shadowDiscGeo.dispose();
         cornerPlateGeo.dispose();
         rivetGeo.dispose();
+        juiceSplashGeo.dispose();
+        juiceSplashMat.dispose();
         timer.dispose();
         env.dispose();
         audio.dispose();

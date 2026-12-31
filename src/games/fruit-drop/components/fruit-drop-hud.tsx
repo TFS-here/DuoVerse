@@ -25,6 +25,7 @@ import { ROUTES } from "@/lib/constants/routes";
 import {
   computeLevelXp,
   FRUIT_DROP_LEVELS,
+  FRUIT_DROP_TRAY_CAPACITY,
   type BoosterKind,
   type HandSkin,
 } from "../../../../packages/game-engines/src/fruit-drop.ts";
@@ -45,6 +46,9 @@ const INITIAL_HUD: FruitDropHudSnapshot = {
   comboMax: 0,
   remainingFruits: FRUIT_DROP_LEVELS[0]!.slots.length,
   totalFruits: FRUIT_DROP_LEVELS[0]!.slots.length,
+  trayCount: 0,
+  trayCapacity: FRUIT_DROP_TRAY_CAPACITY,
+  trayColors: [],
   overflowSeconds: 0,
   status: "loading",
   stars: 3,
@@ -252,35 +256,65 @@ export function FruitDropExperience() {
         </div>
       </div>
 
-      {/* Overflow Alert Pill */}
-      {hud.overflowSeconds > 0.25 && hud.status === "playing" && (
+      {/* Vessel Capacity Alert Pill */}
+      {hud.trayCount >= hud.trayCapacity && hud.status === "playing" && (
         <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex justify-center px-3">
           <span className="dv-mono rounded-full border border-[#ff7d7d]/60 bg-[#321212]/82 px-3.5 py-1.5 text-xs font-semibold text-[#ffd1d1] shadow-lg backdrop-blur-md">
-            Overflow in {Math.max(0, 3 - hud.overflowSeconds).toFixed(1)}s — clear pairs!
+            Vessel full ({hud.trayCount}/{hud.trayCapacity}) — next drop overflows! Use Magnet or Bomb!
           </span>
         </div>
       )}
 
-      {/* Bottom Quiet Hover Readout + Floating Booster Dock */}
+      {/* Bottom Quiet Tray Pips + Hover Readout + Floating Booster Dock */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4">
-        {hoverInfo && hud.status === "playing" && (
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <div
+            aria-label={`Vessel capacity ${hud.trayCount} of ${hud.trayCapacity}`}
             className={cn(
-              "flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium transition-opacity",
+              "flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-semibold",
               GLASS_PILL,
+              hud.trayCount >= hud.trayCapacity && "border-[#ff7d7d]/60 text-[#ffd1d1]",
             )}
           >
-            <span
-              className="h-2.5 w-2.5 rounded-full ring-1 ring-white/30"
-              style={{ backgroundColor: hoverInfo.color }}
-              aria-hidden="true"
-            />
-            <span className="text-[#fffaf0]">{hoverInfo.label}</span>
-            {hoverInfo.detail && (
-              <span className="text-[#e6af53]">· {hoverInfo.detail}</span>
-            )}
+            <div className="flex items-center gap-1.5" aria-hidden="true">
+              {Array.from({ length: hud.trayCapacity }).map((_, idx) => {
+                const col = hud.trayColors[idx];
+                return (
+                  <span
+                    key={idx}
+                    className={cn(
+                      "h-2.5 w-2.5 rounded-full border transition-all",
+                      col ? "scale-105 border-white/40" : "border-white/25 bg-white/10",
+                    )}
+                    style={col ? { backgroundColor: col } : undefined}
+                  />
+                );
+              })}
+            </div>
+            <span className="dv-mono tabular-nums">
+              {hud.trayCount}/{hud.trayCapacity}
+            </span>
           </div>
-        )}
+
+          {hoverInfo && hud.status === "playing" && (
+            <div
+              className={cn(
+                "flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium transition-opacity",
+                GLASS_PILL,
+              )}
+            >
+              <span
+                className="h-2.5 w-2.5 rounded-full ring-1 ring-white/30"
+                style={{ backgroundColor: hoverInfo.color }}
+                aria-hidden="true"
+              />
+              <span className="text-[#fffaf0]">{hoverInfo.label}</span>
+              {hoverInfo.detail && (
+                <span className="text-[#e6af53]">· {hoverInfo.detail}</span>
+              )}
+            </div>
+          )}
+        </div>
 
         <div
           className={cn(
@@ -392,10 +426,10 @@ export function FruitDropExperience() {
             ) : (
               <>
                 <h2 className="font-display text-2xl font-semibold text-[#fffaf0]">
-                  Pit overflowed!
+                  Vessel overflowed!
                 </h2>
                 <p className="mt-1.5 text-sm text-[#e8dfcf]/85">
-                  Match pairs quickly before the crystal glass pit fills above the brass rim.
+                  The vessel holds only 4 fruits. Drop identical fruits side-by-side to turn them into juice before a 5th stacks up.
                 </p>
                 <div className="mt-5 flex justify-center gap-2.5">
                   <Button size="lg" onClick={() => sceneRef.current?.restart()}>

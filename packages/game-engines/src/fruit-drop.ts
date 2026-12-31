@@ -96,19 +96,67 @@ export const FRUIT_META: Readonly<Record<FruitId, FruitMeta>> = {
   },
 };
 
+export const FRUIT_DROP_TRAY_CAPACITY = 4;
+
 export const FRUIT_DROP_WORLD = {
   halfWidth: 3.65,
   topY: 5.0,
   bottomY: -4.75,
-  pitHalfWidth: 2.2,
-  pitFloorY: -4.55,
-  pitMouthY: -2.15,
-  overflowLineY: -1.55,
-  overflowFailSeconds: 3.0,
+  pitHalfWidth: 1.98,
+  pitFloorY: -4.35,
+  pitMouthY: -2.95,
+  overflowLineY: -2.75,
+  slotRestY: -3.91,
+  slotStepX: 0.92,
+  trayCapacity: FRUIT_DROP_TRAY_CAPACITY,
+  overflowFailSeconds: 0.1,
   fruitRadius: 0.35,
   rackMinY: 0.95,
   rackMaxY: 4.55,
 } as const;
+
+/** Exact X center of tray slot `0..3` inside the 4-slot glass vessel. */
+export function getTraySlotX(slotIndex: number): number {
+  const clamped = Math.max(0, Math.min(FRUIT_DROP_TRAY_CAPACITY - 1, slotIndex));
+  return (clamped - (FRUIT_DROP_TRAY_CAPACITY - 1) / 2) * FRUIT_DROP_WORLD.slotStepX;
+}
+
+/**
+ * Returns the left index `i` of the first adjacent matching pair inside the 4-slot vessel,
+ * or `-1` when no two neighboring fruits share the same `fruitId`.
+ * Non-adjacent matches (with another fruit stacked between them) DO NOT match.
+ */
+export function findAdjacentTrayMatchIndex<T extends { readonly fruitId: FruitId }>(
+  tray: readonly T[],
+): number {
+  for (let i = 0; i < tray.length - 1; i += 1) {
+    if (tray[i]!.fruitId === tray[i + 1]!.fruitId) return i;
+  }
+  return -1;
+}
+
+/** Appends a fallen fruit into the 4-slot vessel; overflows (lose!) if already holding 4 fruits. */
+export function tryAppendToTray<T>(
+  tray: readonly T[],
+  item: T,
+  capacity = FRUIT_DROP_TRAY_CAPACITY,
+): { ok: true; tray: T[] } | { ok: false; overflowed: true; tray: T[] } {
+  if (tray.length >= capacity) {
+    return { ok: false, overflowed: true, tray: [...tray] };
+  }
+  return { ok: true, tray: [...tray, item] };
+}
+
+/** Removes the first adjacent matching pair from the vessel and shifts remaining fruits together. */
+export function removeAdjacentTrayPair<T extends { readonly fruitId: FruitId }>(
+  tray: readonly T[],
+): { matched: [T, T]; matchIndex: number; tray: T[] } | null {
+  const idx = findAdjacentTrayMatchIndex(tray);
+  if (idx === -1) return null;
+  const matched: [T, T] = [tray[idx]!, tray[idx + 1]!];
+  const nextTray = [...tray.slice(0, idx), ...tray.slice(idx + 2)];
+  return { matched, matchIndex: idx, tray: nextTray };
+}
 
 export type FruitModifier = "normal" | "ice" | "rope" | "mystery";
 export type HandSkin = "glove" | "tongs";
@@ -180,6 +228,7 @@ export interface FruitDropUndoSnapshot {
   readonly iceHitsRemaining: number;
   readonly ropePartnerId: string | null;
   readonly mysteryHidden: boolean;
+  readonly inTray?: boolean;
 }
 
 /** Deterministic Mulberry32 PRNG. */
