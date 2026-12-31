@@ -8,7 +8,9 @@ import {
   forfeitMemoryMatch,
   formatPairsCount,
   MEMORY_FACE_IDS,
+  pickBotCardFlip,
   projectPublicCards,
+  rememberRevealedCards,
   resolveMismatch,
   type MemoryFaceId,
 } from "./memory-match.ts";
@@ -161,4 +163,27 @@ test("formatPairsCount pluralizes zero, one, and multiple pairs accurately", () 
   assert.equal(formatPairsCount(8), "8 pairs");
   assert.equal(formatPairsCount(-1), "0 pairs");
   assert.equal(formatPairsCount(Number.NaN), "0 pairs");
+});
+
+test("pickBotCardFlip only uses observed knownFaces and never peeks at hidden cards", () => {
+  const s0 = createMemoryStateFromFaces(ORDERED_PAIRS, 2);
+  // With empty memory, hard bot explores legal cards without knowing pairs
+  const firstPick = pickBotCardFlip(s0, {}, "hard", () => 0);
+  assert.equal(firstPick, 0);
+
+  // Knowing indices 0 and 1 match star lets hard bot pick the known pair
+  const known = { 0: "star" as const, 1: "star" as const };
+  assert.equal(pickBotCardFlip(s0, known, "hard", () => 0), 0);
+  const f1 = flipCard(s0, 0, 2);
+  assert.equal(f1.ok, true);
+  if (!f1.ok) return;
+  assert.equal(pickBotCardFlip(f1.state, known, "hard", () => 0), 1);
+
+  // rememberRevealedCards records only revealed cards and drops matched ones
+  const mem = rememberRevealedCards({ 4: "moon" }, f1.state);
+  assert.deepEqual(mem, { 0: "star", 4: "moon" });
+  const f2 = flipCard(f1.state, 1, 2);
+  assert.equal(f2.ok, true);
+  if (!f2.ok) return;
+  assert.deepEqual(rememberRevealedCards(mem, f2.state), { 4: "moon" });
 });

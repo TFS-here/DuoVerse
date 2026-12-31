@@ -5,7 +5,7 @@ import {
   RoomCodeSchema,
   UidSchema,
 } from "../common/index.ts";
-import { GameIdSchema, MatchOutcomeSchema } from "../games/index.ts";
+import { BotDifficultySchema, GameIdSchema, MatchOutcomeSchema } from "../games/index.ts";
 import { countGraphemeClusters, PlayerCardSchema, PresenceSchema } from "../profiles/index.ts";
 import { validateMessageBody } from "../messaging/index.ts";
 import { RoomInviteSchema, RoomStateSchema } from "../rooms/index.ts";
@@ -58,6 +58,7 @@ export type SocketAck<T> =
 export const RoomCreateCommandSchema = z
   .object({
     gameId: GameIdSchema,
+    botDifficulty: BotDifficultySchema.optional(),
   })
   .strict();
 
@@ -186,6 +187,8 @@ export const MatchEndedEventSchema = z.object({
   xpAwardedForYou: z.number().int().nonnegative(),
   newLevel: z.number().int().min(1),
   newXp: z.number().int().nonnegative(),
+  botXpCapped: z.boolean().optional(),
+  botDailyXpRemaining: z.number().int().nonnegative().optional(),
 });
 
 /**

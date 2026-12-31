@@ -1,5 +1,6 @@
 import type {
   AvatarConfigDTO,
+  BotDifficulty,
   GameId,
   MatchEndedEventDTO,
   MatchOutcomeDTO,
@@ -43,6 +44,8 @@ export interface ServerMatchRecord {
   turnDeadlineIso: string;
   mismatchResolveAtIso: string | null;
   engine: InternalGameEngineState;
+  /** Strictly server-side observed Memory Match faces for DuoBot (NEVER broadcast). */
+  botMemory?: Record<number, memoryMatch.MemoryFaceId>;
   outcome: MatchOutcomeDTO;
   finalized: boolean;
 }
@@ -92,6 +95,8 @@ export interface ServerRoomRecord {
   slots: [ServerRoomSlot | null, ServerRoomSlot | null];
   match: ServerMatchRecord | null;
   deadlineIso: string | null;
+  /** Present when Seat 2 is server-authoritative DuoBot. */
+  botDifficulty?: BotDifficulty;
   /** Authoritative pending timer intents stored inside the single room JSON value. */
   timerIntents?: Partial<Record<DistributedTimerType, DistributedTimerJob>>;
   /** Bounded successful idempotency acks stored inside the single room JSON value. */
@@ -227,7 +232,8 @@ export type DistributedTimerType =
   | "countdown"
   | "turn_timeout"
   | "memory_mismatch"
-  | "disconnect_grace";
+  | "disconnect_grace"
+  | "bot_move";
 
 export interface DistributedTimerJob {
   jobId: string;

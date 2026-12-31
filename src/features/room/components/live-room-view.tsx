@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, LogOut, MessageSquare, Mic, MicOff, RotateCcw } from "lucide-react";
+import { Bot, Copy, LogOut, MessageSquare, Mic, MicOff, RotateCcw } from "lucide-react";
 import {
+  BOT_PLAYER_UID,
   ROOM_PRESET_PHRASE_MAP,
   type MatchOutcomeDTO,
   type RoomPresetPhraseId,
@@ -128,6 +129,7 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
   );
   const connectionStatus = useRealtimeStore((s) => s.connectionStatus);
   const roomChat = useRealtimeStore((s) => s.roomChat);
+  const lastMatchEnded = useRealtimeStore((s) => s.lastMatchEnded);
   const applyRoomState = useRealtimeStore((s) => s.applyRoomState);
   const clearLiveRoom = useRealtimeStore((s) => s.clearLiveRoom);
 
@@ -304,12 +306,19 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
   const isHost = liveRoom.hostUid === selfUid;
   const selfSlot = selfSeat === 1 ? liveRoom.slots[0] : liveRoom.slots[1];
   const peerSlot = selfSeat === 1 ? liveRoom.slots[1] : liveRoom.slots[0];
+  const isBotRoom = Boolean(
+    liveRoom.botDifficulty || peerSlot?.player.uid === BOT_PLAYER_UID,
+  );
   const roomPartyId = `room:${liveRoom.code}`;
   const isInRoomVoice = voiceInParty && voicePartyId === roomPartyId;
   const isJoiningVoice = isInRoomVoice && voiceConnectionState === "connecting";
 
   const isPlaying = liveRoom.status === "playing" || liveRoom.status === "reconnecting";
   const match = liveRoom.match;
+  const matchEndedSummary =
+    match && lastMatchEnded && lastMatchEnded.matchId === match.id
+      ? lastMatchEnded
+      : null;
   const isMyTurn = Boolean(match && match.turnUid === selfUid && !match.outcome);
 
   const resyncRoomNow = async (): Promise<boolean> => {
@@ -537,55 +546,66 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
             </span>
           </div>
           <p className="mt-1 text-xs text-text-muted">
-            {connectionStatus === "connected"
-              ? "Live server-authoritative room"
-              : `Realtime status: ${connectionStatus}`}
+            {isBotRoom
+              ? `Solo vs DuoBot (${liveRoom.botDifficulty ?? "medium"}) · XP counts toward daily cap`
+              : connectionStatus === "connected"
+                ? "Live server-authoritative room"
+                : `Realtime status: ${connectionStatus}`}
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={async () => {
-              const ok = await copyToClipboard(liveRoom.code);
-              pushToast(
-                ok ? `Copied room code ${liveRoom.code}` : "Couldn't copy room code.",
-                ok ? "success" : "error",
-              );
-            }}
-          >
-            <Copy className="h-4 w-4" aria-hidden="true" />
-            Copy code
-          </Button>
-          <Button
-            size="sm"
-            variant={isInRoomVoice ? "secondary" : "primary"}
-            loading={isJoiningVoice}
-            onClick={() => {
-              if (isInRoomVoice) {
-                void leaveParty();
-              } else {
-                void joinParty({
-                  partyId: roomPartyId,
-                  roomType: "room",
-                  peerFallback: peerSlot?.player ?? null,
-                });
-              }
-            }}
-          >
-            {isInRoomVoice ? (
-              <>
-                <MicOff className="h-4 w-4" aria-hidden="true" />
-                Leave voice
-              </>
-            ) : (
-              <>
-                <Mic className="h-4 w-4" aria-hidden="true" />
-                Join voice
-              </>
-            )}
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isBotRoom ? (
+            <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-border-subtle bg-bg-raised px-3 text-xs font-semibold capitalize text-text-primary">
+              <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              Bot · {liveRoom.botDifficulty ?? "medium"}
+            </span>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={async () => {
+                  const ok = await copyToClipboard(liveRoom.code);
+                  pushToast(
+                    ok ? `Copied room code ${liveRoom.code}` : "Couldn't copy room code.",
+                    ok ? "success" : "error",
+                  );
+                }}
+              >
+                <Copy className="h-4 w-4" aria-hidden="true" />
+                Copy code
+              </Button>
+              <Button
+                size="sm"
+                variant={isInRoomVoice ? "secondary" : "primary"}
+                loading={isJoiningVoice}
+                onClick={() => {
+                  if (isInRoomVoice) {
+                    void leaveParty();
+                  } else {
+                    void joinParty({
+                      partyId: roomPartyId,
+                      roomType: "room",
+                      peerFallback: peerSlot?.player ?? null,
+                    });
+                  }
+                }}
+              >
+                {isInRoomVoice ? (
+                  <>
+                    <MicOff className="h-4 w-4" aria-hidden="true" />
+                    Leave voice
+                  </>
+                ) : (
+                  <>
+                    <Mic className="h-4 w-4" aria-hidden="true" />
+                    Join voice
+                  </>
+                )}
+              </Button>
+            </>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -636,10 +656,14 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
                         {slot.player.nickname} {isMe ? "(You)" : ""}
                       </b>
                       <span className="dv-mono hidden truncate text-xs text-text-muted sm:block">
-                        {slot.player.uid} · Seat {idx + 1}
+                        {slot.player.uid === BOT_PLAYER_UID
+                          ? `Server AI · Seat ${idx + 1}`
+                          : `${slot.player.uid} · Seat ${idx + 1}`}
                       </span>
                       <span className="block truncate text-[11px] text-text-muted sm:hidden">
-                        Seat {idx + 1}
+                        {slot.player.uid === BOT_PLAYER_UID
+                          ? `AI · Seat ${idx + 1}`
+                          : `Seat ${idx + 1}`}
                       </span>
                     </div>
                   </div>
@@ -692,9 +716,11 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-text-secondary">
-              {peerSlot
-                ? "Both players are here. Click Ready to start!"
-                : "Waiting for a second player to join."}
+              {isBotRoom
+                ? "DuoBot is ready. Click Ready to start your match!"
+                : peerSlot
+                  ? "Both players are here. Click Ready to start!"
+                  : "Waiting for a second player to join."}
             </p>
             <Button
               size="lg"
@@ -832,14 +858,42 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
           </div>
 
           {liveRoom.status === "result" && (
-            <div className="flex flex-wrap justify-center gap-3 pt-2">
-              <Button loading={busyAction} onClick={() => void emitRematch()}>
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                {selfSlot?.wantsRematch ? "Cancel rematch" : "Play again"}
-              </Button>
-              <Button variant="secondary" asChild>
-                <Link href={ROUTES.play}>Back to Play</Link>
-              </Button>
+            <div className="space-y-3 pt-2 text-center">
+              {matchEndedSummary && (
+                <div className="mx-auto max-w-md rounded-[var(--radius-md)] border border-border-subtle bg-bg-raised px-4 py-2.5">
+                  <p className="dv-mono text-sm font-semibold text-primary">
+                    +{matchEndedSummary.xpAwardedForYou} XP earned
+                    <span className="ml-2 text-xs font-medium text-text-secondary">
+                      · Lv. {matchEndedSummary.newLevel}
+                    </span>
+                  </p>
+                  {isBotRoom && matchEndedSummary.botXpCapped && (
+                    <p className="mt-1 text-xs text-text-secondary">
+                      Daily bot XP cap reached (150/day). Keep playing for fun, or play friends for unlimited XP.
+                    </p>
+                  )}
+                  {isBotRoom &&
+                    !matchEndedSummary.botXpCapped &&
+                    matchEndedSummary.botDailyXpRemaining !== undefined && (
+                      <p className="mt-1 text-xs text-text-muted">
+                        {matchEndedSummary.botDailyXpRemaining} bot XP remaining today (UTC).
+                      </p>
+                    )}
+                </div>
+              )}
+              <div className="flex flex-wrap justify-center gap-3">
+                <Button loading={busyAction} onClick={() => void emitRematch()}>
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  {isBotRoom
+                    ? "Play again"
+                    : selfSlot?.wantsRematch
+                      ? "Cancel rematch"
+                      : "Play again"}
+                </Button>
+                <Button variant="secondary" asChild>
+                  <Link href={ROUTES.play}>Back to Play</Link>
+                </Button>
+              </div>
             </div>
           )}
         </section>
@@ -926,37 +980,47 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
     return (
       <FocusLayout
         title={game.name}
-        subtitle={`Room ${liveRoom.code}`}
+        subtitle={isBotRoom ? `vs DuoBot · ${liveRoom.botDifficulty ?? "medium"}` : `Room ${liveRoom.code}`}
         onExitClick={() => setConfirmLeaveOpen(true)}
         statusBadge={
           <span className="hidden rounded-full border border-border-subtle bg-bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary sm:inline-block">
-            {connectionStatus === "connected" ? "Live match" : connectionStatus}
+            {isBotRoom
+              ? "Bot match"
+              : connectionStatus === "connected"
+                ? "Live match"
+                : connectionStatus}
           </span>
         }
         headerRight={
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={handleOpenMobileChat}
-            className="lg:hidden"
-            aria-label={
-              unreadMobileCount > 0
-                ? `Open room chat, ${unreadMobileCount} unread`
-                : "Open room chat"
-            }
-          >
-            <MessageSquare className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Chat</span>
-            <RoomChatUnreadBadge count={unreadMobileCount} />
-          </Button>
+          !isBotRoom ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={handleOpenMobileChat}
+              className="lg:hidden"
+              aria-label={
+                unreadMobileCount > 0
+                  ? `Open room chat, ${unreadMobileCount} unread`
+                  : "Open room chat"
+              }
+            >
+              <MessageSquare className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Chat</span>
+              <RoomChatUnreadBadge count={unreadMobileCount} />
+            </Button>
+          ) : undefined
         }
-        sidePanel={liveChatPanel}
-        sidePanelOpen={chatRailOpen}
-        onToggleSidePanel={() => setChatRailOpen(true)}
+        sidePanel={!isBotRoom ? liveChatPanel : undefined}
+        sidePanelOpen={!isBotRoom && chatRailOpen}
+        onToggleSidePanel={!isBotRoom ? () => setChatRailOpen(true) : undefined}
       >
         {mainStage}
       </FocusLayout>
     );
+  }
+
+  if (isBotRoom) {
+    return <div className="mx-auto max-w-[820px]">{mainStage}</div>;
   }
 
   return (

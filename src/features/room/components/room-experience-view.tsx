@@ -9,7 +9,6 @@ import {
   MessageSquare,
   RotateCcw,
   Share2,
-  UserPlus,
 } from "lucide-react";
 import { FocusLayout } from "@/components/layouts/focus-layout";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -35,17 +34,25 @@ import {
   RoomChatPanel,
   RoomChatUnreadBadge,
 } from "@/features/room/components/room-chat-panel";
+import {
+  BOT_AVATAR_CONFIG,
+  BOT_DISPLAY_NAMES,
+  BOT_PLAYER_UID,
+  type BotDifficulty,
+} from "@duoverse/contracts";
+import { BOT_XP_REWARDS, DAILY_BOT_XP_CAP } from "@duoverse/game-engines";
 import { FourInARowBoard } from "@/games/four-in-a-row/components/four-in-a-row-board";
-import { pickSimulatedColumn } from "@/games/four-in-a-row/engine";
+import { pickBotColumn, pickSimulatedColumn } from "@/games/four-in-a-row/engine";
 import { MemoryMatchBoard } from "@/games/memory-match/components/memory-match-board";
 import {
   formatPairsCount,
+  pickBotCardFlip,
   pickSimulatedCardFlip,
   projectPublicCards,
 } from "@/games/memory-match/engine";
 import { GAME_REGISTRY, ROOM_SUPPORTED_GAME_IDS } from "@/games/registry";
 import { TicTacToeBoard } from "@/games/tic-tac-toe/components/tic-tac-toe-board";
-import { pickSimulatedMove, type PlayerSeat } from "@/games/tic-tac-toe/engine";
+import { pickBotMove, pickSimulatedMove, type PlayerSeat } from "@/games/tic-tac-toe/engine";
 import { ROUTES } from "@/lib/constants/routes";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { validateRoomCode } from "@/lib/utils/room-code";
@@ -86,9 +93,9 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
   const gameId = useRoomSessionStore((s) => s.gameId);
   const status = useRoomSessionStore((s) => s.status);
   const mode = useRoomSessionStore((s) => s.mode);
+  const botDifficulty = useRoomSessionStore((s) => s.botDifficulty);
+  const memoryBotKnownFaces = useRoomSessionStore((s) => s.memoryBotKnownFaces);
   const hostReady = useRoomSessionStore((s) => s.hostReady);
-  const peer = useRoomSessionStore((s) => s.peer);
-  const peerReady = useRoomSessionStore((s) => s.peerReady);
   const countdownSeconds = useRoomSessionStore((s) => s.countdownSeconds);
   const chatMessages = useRoomSessionStore((s) => s.chatMessages);
   const tttState = useRoomSessionStore((s) => s.tttState);
@@ -99,9 +106,8 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
   const initRoom = useRoomSessionStore((s) => s.initRoom);
   const setGameId = useRoomSessionStore((s) => s.setGameId);
   const setMode = useRoomSessionStore((s) => s.setMode);
+  const setBotDifficulty = useRoomSessionStore((s) => s.setBotDifficulty);
   const toggleHostReady = useRoomSessionStore((s) => s.toggleHostReady);
-  const simulatePeerJoin = useRoomSessionStore((s) => s.simulatePeerJoin);
-  const removePeer = useRoomSessionStore((s) => s.removePeer);
   const tickCountdown = useRoomSessionStore((s) => s.tickCountdown);
   const playTttMove = useRoomSessionStore((s) => s.playTttMove);
   const playFourDrop = useRoomSessionStore((s) => s.playFourDrop);
@@ -170,8 +176,14 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
             level: 1,
             presence: "online",
           }
-        : (peer ?? MOCK_PLAYERS.nusrat),
-    [mode, peer],
+        : {
+            uid: BOT_PLAYER_UID,
+            nickname: BOT_DISPLAY_NAMES[botDifficulty],
+            avatar: { ...BOT_AVATAR_CONFIG },
+            level: 1,
+            presence: "online",
+          },
+    [botDifficulty, mode],
   );
 
   // Initialize mock room session when landing directly on a valid /room/[code].
@@ -288,20 +300,20 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
     flipMemoryCard,
   ]);
 
-  // Simulated opponent move for all 3 games when in "Vs simulated peer" mode.
+  // Difficulty-scaled DuoBot move for all 3 games in local preview mode.
   useEffect(() => {
     if (status !== "playing" || mode !== "simulated_peer" || activeTurn !== 2) return;
     if (gameId === "memory-match" && memoryState.pendingMismatch) return;
 
     const timer = window.setTimeout(() => {
       if (gameId === "four-in-a-row") {
-        const col = pickSimulatedColumn(fourState.board, 2);
+        const col = pickBotColumn(fourState.board, 2, botDifficulty);
         if (col !== null) playFourDrop(col, 2);
       } else if (gameId === "memory-match") {
-        const cardIdx = pickSimulatedCardFlip(memoryState);
+        const cardIdx = pickBotCardFlip(memoryState, memoryBotKnownFaces, botDifficulty);
         if (cardIdx !== null) flipMemoryCard(cardIdx, 2);
       } else {
-        const cell = pickSimulatedMove(tttState.board, 2);
+        const cell = pickBotMove(tttState.board, 2, botDifficulty);
         if (cell !== null) playTttMove(cell, 2);
       }
     }, 550);
@@ -309,11 +321,13 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
   }, [
     status,
     mode,
+    botDifficulty,
     gameId,
     activeTurn,
     tttState.board,
     fourState.board,
     memoryState,
+    memoryBotKnownFaces,
     playTttMove,
     playFourDrop,
     flipMemoryCard,
@@ -738,7 +752,7 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
   }
 
   // Waiting room state (inside AppShell)
-  const canReadyUp = mode === "local_2p" || Boolean(peer);
+  const canReadyUp = true;
 
   return (
     <div className="mx-auto flex max-w-[1120px] flex-col gap-5">
@@ -807,7 +821,7 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
                       : "border-border-strong text-text-secondary hover:bg-bg-raised",
                   )}
                 >
-                  Vs simulated peer
+                  Vs DuoBot ({botDifficulty})
                 </button>
                 <button
                   type="button"
@@ -823,6 +837,31 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
                   Local 2-player (pass &amp; play)
                 </button>
               </div>
+              {mode === "simulated_peer" && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {(["easy", "medium", "hard"] as const satisfies readonly BotDifficulty[]).map(
+                    (diff) => (
+                      <button
+                        key={diff}
+                        type="button"
+                        aria-pressed={botDifficulty === diff}
+                        onClick={() => setBotDifficulty(diff)}
+                        className={cn(
+                          "min-h-[34px] rounded-full border px-3 text-xs font-semibold capitalize transition-colors",
+                          botDifficulty === diff
+                            ? "border-primary bg-bg-raised text-text-primary shadow-[inset_0_0_0_1px_var(--primary)]"
+                            : "border-border-subtle text-text-secondary hover:bg-bg-raised",
+                        )}
+                      >
+                        {diff}
+                      </button>
+                    ),
+                  )}
+                  <span className="dv-mono text-[11px] text-text-muted">
+                    +{BOT_XP_REWARDS[botDifficulty].win} win XP · {DAILY_BOT_XP_CAP}/day cap
+                  </span>
+                </div>
+              )}
             </div>
           </section>
 
@@ -830,30 +869,7 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
           <section className="space-y-3 rounded-[var(--radius-lg)] bg-bg-surface p-5">
             <h2 className="text-base font-bold text-text-primary">Players</h2>
             <PlayerSlot player={hostPlayer} isHost isSelf ready={hostReady} />
-            {mode === "local_2p" ? (
-              <PlayerSlot player={opponentPlayer} ready />
-            ) : (
-              <PlayerSlot
-                player={peer}
-                ready={peerReady}
-                onInviteClick={() => {
-                  simulatePeerJoin(MOCK_PLAYERS.nusrat);
-                  pushToast("Simulated friend joined (local preview)", "info");
-                }}
-                onRemoveClick={peer ? removePeer : undefined}
-              />
-            )}
-
-            {!peer && mode === "simulated_peer" && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => simulatePeerJoin(MOCK_PLAYERS.nusrat)}
-              >
-                <UserPlus className="h-4 w-4" aria-hidden="true" />
-                Simulate friend join
-              </Button>
-            )}
+            <PlayerSlot player={opponentPlayer} ready />
           </section>
 
           {/* Lobby actions */}
@@ -879,9 +895,9 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
             onSendPhrase={handleSendPhrase}
             onSendText={handleSendText}
             freeTextEnabled
-            peerName={mode === "local_2p" ? "Player 2" : peer?.nickname}
-            peerPresence={mode === "local_2p" ? "online" : peer?.presence}
-            peerAvatar={mode === "local_2p" ? opponentPlayer.avatar : peer?.avatar}
+            peerName={opponentPlayer.nickname}
+            peerPresence={opponentPlayer.presence}
+            peerAvatar={opponentPlayer.avatar}
             className="h-[440px] lg:h-full"
           />
         </div>

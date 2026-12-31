@@ -1,13 +1,16 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
-import type {
-  GameId,
-  MatchActionCommandDTO,
-  MatchOutcomeDTO,
-  MatchStateDTO,
-  RoomStateDTO,
+import {
+  BOT_PLAYER_UID,
+  type BotDifficulty,
+  type GameId,
+  type MatchActionCommandDTO,
+  type MatchOutcomeDTO,
+  type MatchStateDTO,
+  type RoomStateDTO,
 } from "@duoverse/contracts";
 import {
+  computeBotMatchXp,
   fourInARow,
   MATCH_XP_REWARDS,
   memoryMatch,
@@ -187,6 +190,7 @@ export class MatchEngineService {
       ],
       match: this.projectMatchState(room),
       deadlineIso: room.deadlineIso,
+      ...(room.botDifficulty ? { botDifficulty: room.botDifficulty } : {}),
     };
   }
 
@@ -303,6 +307,9 @@ export class MatchEngineService {
           ? new Date(now.getTime() + MEMORY_MISMATCH_MS).toISOString()
           : null,
         engine: { kind: "memory-match", state: res.state },
+        ...(room.botDifficulty
+          ? { botMemory: memoryMatch.rememberRevealedCards(match.botMemory, res.state) }
+          : {}),
         outcome: null,
       };
       nextMatch.outcome = this.projectOutcome(room, nextMatch);
@@ -390,10 +397,94 @@ export class MatchEngineService {
         ? new Date(now.getTime() + MEMORY_MISMATCH_MS).toISOString()
         : null,
       engine: { kind: "memory-match", state: res.state },
+      ...(room.botDifficulty
+        ? { botMemory: memoryMatch.rememberRevealedCards(match.botMemory, res.state) }
+        : {}),
       outcome: null,
     };
     next.outcome = this.projectOutcome(room, next);
     return next;
+  }
+
+  /**
+   * Executes one server-authoritative move for DuoBot when it holds the active turn.
+   * Memory Match strictly uses `match.botMemory` (publicly revealed faces only).
+   */
+  applyBotMove(
+    room: ServerRoomRecord,
+    now = new Date(),
+  ): { match: ServerMatchRecord; needsMismatchTimer: boolean; ended: boolean } | null {
+    const difficulty = room.botDifficulty;
+    const match = room.match;
+    if (!difficulty || !match || room.status !== "playing" || match.outcome || match.engine.state.outcome) {
+      return null;
+    }
+    const turnSeat = match.engine.state.turn;
+    if (this.getUidForSeat(room, turnSeat) !== BOT_PLAYER_UID) return null;
+    if (match.engine.kind === "memory-match" && match.engine.state.pendingMismatch) {
+      return null;
+    }
+
+    const nextDeadlineIso = new Date(now.getTime() + TURN_DURATION_MS[match.gameId]).toISOString();
+
+    if (match.engine.kind === "tic-tac-toe") {
+      const cell = ticTacToe.pickBotMove(match.engine.state.board, turnSeat, difficulty, cryptoRng);
+      if (cell === null) return null;
+      const res = ticTacToe.applyMove(match.engine.state, cell, turnSeat);
+      if (!res.ok) return null;
+      const next: ServerMatchRecord = {
+        ...match,
+        version: match.version + 1,
+        turnDeadlineIso: nextDeadlineIso,
+        engine: { kind: "tic-tac-toe", state: res.state },
+        outcome: null,
+      };
+      next.outcome = this.projectOutcome(room, next);
+      return { match: next, needsMismatchTimer: false, ended: next.outcome !== null };
+    }
+
+    if (match.engine.kind === "four-in-a-row") {
+      const col = fourInARow.pickBotColumn(match.engine.state.board, turnSeat, difficulty, cryptoRng);
+      if (col === null) return null;
+      const res = fourInARow.applyColumnDrop(match.engine.state, col, turnSeat);
+      if (!res.ok) return null;
+      const next: ServerMatchRecord = {
+        ...match,
+        version: match.version + 1,
+        turnDeadlineIso: nextDeadlineIso,
+        engine: { kind: "four-in-a-row", state: res.state },
+        outcome: null,
+      };
+      next.outcome = this.projectOutcome(room, next);
+      return { match: next, needsMismatchTimer: false, ended: next.outcome !== null };
+    }
+
+    const cardIdx = memoryMatch.pickBotCardFlip(
+      match.engine.state,
+      match.botMemory ?? {},
+      difficulty,
+      cryptoRng,
+    );
+    if (cardIdx === null) return null;
+    const res = memoryMatch.flipCard(match.engine.state, cardIdx, turnSeat);
+    if (!res.ok) return null;
+    const next: ServerMatchRecord = {
+      ...match,
+      version: match.version + 1,
+      turnDeadlineIso: nextDeadlineIso,
+      mismatchResolveAtIso: res.mismatchFound
+        ? new Date(now.getTime() + MEMORY_MISMATCH_MS).toISOString()
+        : null,
+      engine: { kind: "memory-match", state: res.state },
+      botMemory: memoryMatch.rememberRevealedCards(match.botMemory, res.state),
+      outcome: null,
+    };
+    next.outcome = this.projectOutcome(room, next);
+    return {
+      match: next,
+      needsMismatchTimer: res.mismatchFound,
+      ended: next.outcome !== null,
+    };
   }
 
   applyForfeit(room: ServerRoomRecord, forfeitingSeat: PlayerSeat): ServerMatchRecord | null {
@@ -431,6 +522,7 @@ export class MatchEngineService {
     outcome: MatchOutcomeDTO,
     seatUid: string,
     moveCount: number,
+    botDifficulty?: BotDifficulty,
   ): { result: "won" | "lost" | "draw" | "void"; xp: number } {
     if (!outcome || outcome.type === "void") {
       return { result: "void", xp: MATCH_XP_REWARDS.void };
@@ -439,18 +531,20 @@ export class MatchEngineService {
     if (outcome.type === "forfeit" && moveCount === 0) {
       return { result: "void", xp: 0 };
     }
+    const reward = (key: keyof typeof MATCH_XP_REWARDS) =>
+      botDifficulty ? computeBotMatchXp(botDifficulty, key) : MATCH_XP_REWARDS[key];
     if (outcome.type === "draw") {
-      return { result: "draw", xp: MATCH_XP_REWARDS.draw };
+      return { result: "draw", xp: reward("draw") };
     }
     if (outcome.winnerUid === seatUid) {
       return {
         result: "won",
-        xp: outcome.type === "forfeit" ? MATCH_XP_REWARDS.forfeit_winner : MATCH_XP_REWARDS.win,
+        xp: outcome.type === "forfeit" ? reward("forfeit_winner") : reward("win"),
       };
     }
     return {
       result: "lost",
-      xp: outcome.type === "forfeit" ? MATCH_XP_REWARDS.forfeit_loser : MATCH_XP_REWARDS.loss,
+      xp: outcome.type === "forfeit" ? reward("forfeit_loser") : reward("loss"),
     };
   }
 }

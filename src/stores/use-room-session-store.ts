@@ -1,5 +1,6 @@
 "use client";
 
+import type { BotDifficulty } from "@duoverse/contracts";
 import { create } from "zustand";
 import {
   applyColumnDrop,
@@ -13,7 +14,9 @@ import {
   createMemoryRematchState,
   flipCard,
   forfeitMemoryMatch,
+  rememberRevealedCards,
   resolveMismatch,
+  type MemoryFaceId,
   type MemoryMatchState,
 } from "@/games/memory-match/engine";
 import {
@@ -43,6 +46,8 @@ interface RoomSessionState {
   gameId: GameId;
   status: RoomStatus;
   mode: GameMode;
+  botDifficulty: BotDifficulty;
+  memoryBotKnownFaces: Record<number, MemoryFaceId>;
   hostReady: boolean;
   peer: PlayerCard | null;
   peerReady: boolean;
@@ -52,9 +57,10 @@ interface RoomSessionState {
   fourState: FourInARowState;
   memoryState: MemoryMatchState;
   lastMoveError: string | null;
-  initRoom: (code: string, gameId?: GameId) => void;
+  initRoom: (code: string, gameId?: GameId, botDifficulty?: BotDifficulty) => void;
   setGameId: (gameId: GameId) => void;
   setMode: (mode: GameMode) => void;
+  setBotDifficulty: (difficulty: BotDifficulty) => void;
   toggleHostReady: () => void;
   simulatePeerJoin: (peer?: PlayerCard) => void;
   togglePeerReady: () => void;
@@ -100,6 +106,7 @@ function freshGameStates() {
     tttState: createInitialGameState(1),
     fourState: createInitialFourState(1),
     memoryState: createInitialMemoryState(1),
+    memoryBotKnownFaces: {} as Record<number, MemoryFaceId>,
   };
 }
 
@@ -113,6 +120,7 @@ export const useRoomSessionStore = create<RoomSessionState>((set, get) => ({
   gameId: "tic-tac-toe",
   status: "waiting",
   mode: "simulated_peer",
+  botDifficulty: "medium",
   hostReady: false,
   peer: MOCK_PLAYERS.nusrat,
   peerReady: true,
@@ -121,7 +129,7 @@ export const useRoomSessionStore = create<RoomSessionState>((set, get) => ({
   ...freshGameStates(),
   lastMoveError: null,
 
-  initRoom: (code, gameId) => {
+  initRoom: (code, gameId, botDifficulty) => {
     const current = get();
     if (current.code === code) return;
     set({
@@ -129,6 +137,7 @@ export const useRoomSessionStore = create<RoomSessionState>((set, get) => ({
       gameId: gameId ?? "tic-tac-toe",
       status: "waiting",
       mode: "simulated_peer",
+      botDifficulty: botDifficulty ?? "medium",
       hostReady: false,
       peer: MOCK_PLAYERS.nusrat,
       peerReady: true,
@@ -157,6 +166,8 @@ export const useRoomSessionStore = create<RoomSessionState>((set, get) => ({
     })),
 
   setMode: (mode) => set({ mode }),
+
+  setBotDifficulty: (botDifficulty) => set({ botDifficulty }),
 
   toggleHostReady: () =>
     set((state) => {
@@ -277,6 +288,7 @@ export const useRoomSessionStore = create<RoomSessionState>((set, get) => ({
     }
     set({
       memoryState: result.state,
+      memoryBotKnownFaces: rememberRevealedCards(state.memoryBotKnownFaces, result.state),
       status: result.state.outcome ? "result" : "playing",
       lastMoveError: null,
     });
@@ -325,6 +337,7 @@ export const useRoomSessionStore = create<RoomSessionState>((set, get) => ({
       if (state.gameId === "memory-match") {
         return {
           memoryState: createMemoryRematchState(state.memoryState.startingPlayer),
+          memoryBotKnownFaces: {},
           status: "countdown",
           countdownSeconds: 3,
           lastMoveError: null,
@@ -350,6 +363,7 @@ export const useRoomSessionStore = create<RoomSessionState>((set, get) => ({
       if (state.gameId === "memory-match") {
         return {
           memoryState: createInitialMemoryState(state.memoryState.startingPlayer),
+          memoryBotKnownFaces: {},
           status: "playing",
           lastMoveError: null,
         };

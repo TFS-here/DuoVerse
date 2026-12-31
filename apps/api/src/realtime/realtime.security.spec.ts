@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import {
+  BOT_DISPLAY_NAMES,
+  BOT_PLAYER_UID,
   CONTRACT_VERSION,
+  type BotDifficulty,
   type GameId,
   type MatchEndedEventDTO,
   type Presence,
 } from "@duoverse/contracts";
-import { applyXpGain, MATCH_XP_REWARDS } from "@duoverse/game-engines";
+import { applyXpGain, DAILY_BOT_XP_CAP, MATCH_XP_REWARDS } from "@duoverse/game-engines";
 import type { AuthContext, AuthRepository, RateLimiter } from "../auth/auth.types";
 import { sha256Hex } from "../auth/crypto.util";
 import { RealtimeInfraStatusService } from "../cache/realtime-infra-status.service";
@@ -470,22 +473,45 @@ class InMemoryGamesRepo implements GamesRepository {
     }
 
     const isVoid = input.status === "void";
+    const isBot = Boolean(input.isBot);
+    const botDifficulty = isBot ? (input.botDifficulty ?? null) : null;
     const storedPlayers: StoredMatchRecord["players"] = [];
     const outcomes: FinalizeMatchResult["players"] = [];
     const outboxEvents: MatchEndedOutboxItem[] = [];
     const utcDate = input.endedAt.toISOString().slice(0, 10);
 
     for (const p of input.players) {
-      let totalXp = isVoid ? 0 : Math.max(0, p.xpAwarded);
+      const rawMatchXp = isVoid ? 0 : Math.max(0, p.xpAwarded);
+      let remainingBefore = Number.POSITIVE_INFINITY;
+      let baseXp = rawMatchXp;
+      let botXpCapped = false;
+
+      if (isBot && !isVoid) {
+        let usedToday = 0;
+        for (const m of this.matches.values()) {
+          if (m.endedAt.toISOString().slice(0, 10) !== utcDate) continue;
+          const mBot = (m as StoredMatchRecord & { isBot?: boolean }).isBot;
+          if (!mBot) continue;
+          const mp = m.players.find((row) => row.userUid === p.userUid);
+          if (mp) usedToday += mp.xpAwarded;
+        }
+        remainingBefore = Math.max(0, DAILY_BOT_XP_CAP - usedToday);
+        baseXp = Math.min(rawMatchXp, remainingBefore);
+        botXpCapped = baseXp < rawMatchXp || remainingBefore === 0;
+      }
+
+      let totalXp = baseXp;
       let questBonusXp = 0;
 
       if (!isVoid) {
-        const sk = `${p.userUid}:${input.gameId}`;
-        const prev = this.stats.get(sk) ?? { wins: 0, draws: 0, losses: 0 };
-        if (p.result === "won") prev.wins += 1;
-        if (p.result === "draw") prev.draws += 1;
-        if (p.result === "lost") prev.losses += 1;
-        this.stats.set(sk, prev);
+        if (!isBot) {
+          const sk = `${p.userUid}:${input.gameId}`;
+          const prev = this.stats.get(sk) ?? { wins: 0, draws: 0, losses: 0 };
+          if (p.result === "won") prev.wins += 1;
+          if (p.result === "draw") prev.draws += 1;
+          if (p.result === "lost") prev.losses += 1;
+          this.stats.set(sk, prev);
+        }
 
         const qk = `${p.userUid}:${utcDate}:play_matches`;
         const q = this.quests.get(qk) ?? {
@@ -495,15 +521,23 @@ class InMemoryGamesRepo implements GamesRepository {
           xpReward: 40,
           rewardClaimed: false,
         };
-        q.progress = Math.min(q.target, q.progress + 1);
-        if (!q.rewardClaimed && q.progress >= q.target) {
-          q.rewardClaimed = true;
-          questBonusXp += q.xpReward;
+        const wouldComplete = !q.rewardClaimed && q.progress + 1 >= q.target;
+        const remainingForQuests = isBot ? Math.max(0, remainingBefore - totalXp) : Number.POSITIVE_INFINITY;
+        if (!(isBot && wouldComplete && remainingForQuests < q.xpReward)) {
+          q.progress = Math.min(q.target, q.progress + 1);
+          if (!q.rewardClaimed && q.progress >= q.target) {
+            q.rewardClaimed = true;
+            questBonusXp += q.xpReward;
+          }
+          this.quests.set(qk, q);
         }
-        this.quests.set(qk, q);
       }
 
       totalXp += questBonusXp;
+      const botDailyXpRemaining =
+        isBot && Number.isFinite(remainingBefore)
+          ? Math.max(0, remainingBefore - totalXp)
+          : undefined;
       const u = this.users.get(p.userUid) ?? { nickname: p.userUid, level: 1, xp: 0 };
       const next = applyXpGain(u.level, u.xp, totalXp);
       this.users.set(p.userUid, { nickname: u.nickname, level: next.level, xp: next.xp });
@@ -522,6 +556,12 @@ class InMemoryGamesRepo implements GamesRepository {
         newXp: next.xp,
         leveledUp: next.leveledUp,
         questBonusXp,
+        ...(isBot
+          ? {
+              botXpCapped,
+              ...(botDailyXpRemaining !== undefined ? { botDailyXpRemaining } : {}),
+            }
+          : {}),
       });
 
       const eventId = `match-ended:${input.matchId}:${p.userUid}`;
@@ -533,6 +573,12 @@ class InMemoryGamesRepo implements GamesRepository {
         xpAwardedForYou: totalXp,
         newLevel: next.level,
         newXp: next.xp,
+        ...(isBot
+          ? {
+              botXpCapped,
+              ...(botDailyXpRemaining !== undefined ? { botDailyXpRemaining } : {}),
+            }
+          : {}),
       };
       const row: MatchEndedOutboxItem = {
         id: randomUUID(),
@@ -554,7 +600,7 @@ class InMemoryGamesRepo implements GamesRepository {
       outboxEvents.push({ ...row });
     }
 
-    this.matches.set(input.matchId, {
+    const storedRecord = {
       id: input.matchId,
       roomCode: input.roomCode,
       gameId: input.gameId,
@@ -565,7 +611,10 @@ class InMemoryGamesRepo implements GamesRepository {
       startedAt: input.startedAt,
       endedAt: input.endedAt,
       players: storedPlayers,
-    });
+      isBot,
+      botDifficulty,
+    };
+    this.matches.set(input.matchId, storedRecord);
     return { alreadyFinalized: false, players: outcomes, outboxEvents };
   }
   async findMatchById(matchId: string) {
@@ -576,13 +625,17 @@ class InMemoryGamesRepo implements GamesRepository {
       .filter((m) => m.status !== "void" && m.players.some((p) => p.userUid === userUid))
       .map((m) => {
         const self = m.players.find((p) => p.userUid === userUid)!;
-        const opp = m.players.find((p) => p.userUid !== userUid)!;
+        const meta = m as StoredMatchRecord & { isBot?: boolean; botDifficulty?: BotDifficulty | null };
+        const opp = meta.isBot ? undefined : m.players.find((p) => p.userUid !== userUid);
+        const diff = (meta.botDifficulty ?? "medium") as BotDifficulty;
         return {
           id: m.id,
           matchId: m.id,
           gameId: m.gameId,
-          opponentUid: opp.userUid,
-          opponentName: this.users.get(opp.userUid)?.nickname ?? opp.userUid,
+          opponentUid: meta.isBot ? BOT_PLAYER_UID : (opp?.userUid ?? userUid),
+          opponentName: meta.isBot
+            ? (BOT_DISPLAY_NAMES[diff] ?? "DuoBot")
+            : (opp ? (this.users.get(opp.userUid)?.nickname ?? opp.userUid) : "Player"),
           result: self.result === "won" ? ("won" as const) : self.result === "draw" ? ("draw" as const) : ("lost" as const),
           xpEarned: self.xpAwarded,
           playedAt: m.endedAt,
@@ -2278,4 +2331,158 @@ test("HTTP room invites persist roomCode on notifications and emit room:invite_r
     (n) => n.recipientUid === bob.uid && n.type === "room_invite",
   );
   assert.equal(notif?.roomCode, created.code);
+});
+
+test("vs-Bot room seats DuoBot, blocks joins/invites, executes bot_move, awards capped XP, excludes rankings, and deletes room on leave", async () => {
+  const { kv, rooms, gamesRepo, alice, bob } = createHarness();
+  const t0 = new Date("2026-12-31T10:00:00.000Z");
+
+  // 1. Create Hard Tic Tac Toe bot room
+  const botRoom = await rooms.createRoom(alice.uid, "tic-tac-toe", t0, "hard");
+  assert.equal(botRoom.botDifficulty, "hard");
+  assert.equal(botRoom.slots[1]?.player.uid, BOT_PLAYER_UID);
+  assert.equal(botRoom.slots[1]?.ready, true);
+  assert.equal(botRoom.slots[1]?.wantsRematch, true);
+  assert.equal((await kv.getRoom(botRoom.code))?.voiceStatus, "revoked");
+
+  // 2. Rejects third player join & friend invites
+  await assert.rejects(
+    () => rooms.joinRoom(bob.uid, botRoom.code, t0),
+    (err: unknown) => err instanceof ApiException && err.code === "ROOM_FULL",
+  );
+  await assert.rejects(
+    () => rooms.sendInvite(alice.uid, botRoom.code, bob.uid, t0),
+    (err: unknown) => err instanceof ApiException && err.code === "INVALID_STATE_TRANSITION",
+  );
+
+  // 3. Ready starts countdown immediately; countdown transitions to playing
+  const readyRes = await rooms.setReady(alice.uid, botRoom.code, true, botRoom.version, t0);
+  assert.equal(readyRes.startCountdown, true);
+  const started = await rooms.startMatchFromCountdown(
+    botRoom.code,
+    readyRes.dto.version,
+    new Date(t0.getTime() + 3_500),
+  );
+  assert.ok(started?.match);
+  assert.equal(started.match.turnUid, alice.uid);
+
+  // 4. Alice places center -> server schedules bot_move -> executeBotMove responds authoritatively
+  const move1 = await rooms.applyMatchAction(
+    alice.uid,
+    {
+      code: botRoom.code,
+      matchId: started.match.id,
+      gameId: "tic-tac-toe",
+      expectedVersion: started.version,
+      idempotencyKey: randomUUID(),
+      action: { type: "ttt_place", cell: 4 },
+    },
+    new Date(t0.getTime() + 4_000),
+  );
+  assert.ok(move1.dto?.match);
+  assert.equal(move1.dto.match.turnUid, BOT_PLAYER_UID);
+  const botStep = await rooms.executeBotMove(
+    botRoom.code,
+    move1.version,
+    new Date(t0.getTime() + 4_600),
+  );
+  assert.ok(botStep?.dto.match);
+  assert.equal(botStep.dto.match.turnUid, alice.uid);
+
+  // 5. Leaving bot room closes/deletes it immediately (no orphaned DuoBot room)
+  const leaveRes = await rooms.leaveRoom(alice.uid, botRoom.code, new Date(t0.getTime() + 5_000));
+  assert.equal(leaveRes.room, null);
+  assert.equal(leaveRes.forfeited, true);
+  assert.equal(await kv.getUserActiveRoom(alice.uid), null);
+
+  // 6. Rankings stats exclude bot matches; match history includes DuoBot
+  assert.equal(gamesRepo.stats.size, 0);
+  const history = await gamesRepo.listMatchHistory(alice.uid);
+  assert.equal(history.items.length, 1);
+  assert.equal(history.items[0]?.opponentUid, BOT_PLAYER_UID);
+  assert.equal(history.items[0]?.opponentName, BOT_DISPLAY_NAMES.hard);
+
+  // 7. Memory Match botMemory stays strictly server-side (never exposed in RoomStateDTO)
+  const memRoom = await rooms.createRoom(alice.uid, "memory-match", t0, "medium");
+  const memReady = await rooms.setReady(alice.uid, memRoom.code, true, memRoom.version, t0);
+  const memStart = await rooms.startMatchFromCountdown(
+    memRoom.code,
+    memReady.dto.version,
+    new Date(t0.getTime() + 3_500),
+  );
+  assert.ok(memStart?.match);
+  const memFlip = await rooms.applyMatchAction(
+    alice.uid,
+    {
+      code: memRoom.code,
+      matchId: memStart.match.id,
+      gameId: "memory-match",
+      expectedVersion: memStart.version,
+      idempotencyKey: randomUUID(),
+      action: { type: "memory_flip", index: 0 },
+    },
+    new Date(t0.getTime() + 4_000),
+  );
+  assert.equal("botMemory" in (memFlip.dto?.match ?? {}), false);
+  const rawMem = await kv.getRoom(memRoom.code);
+  assert.ok(rawMem?.match?.botMemory && 0 in rawMem.match.botMemory);
+
+  // 8. Daily 150 XP cap enforced atomically across bot finalizations
+  const capDate = new Date("2026-12-31T12:00:00.000Z");
+  let totalCapDayXp = 0;
+  for (let i = 0; i < 6; i += 1) {
+    const res = await gamesRepo.finalizeMatchAtomic({
+      matchId: randomUUID(),
+      roomCode: "BOTCAP",
+      gameId: "tic-tac-toe",
+      status: "win",
+      outcome: { type: "win", winnerUid: alice.uid },
+      winnerUid: alice.uid,
+      moveCount: 5,
+      isBot: true,
+      botDifficulty: "hard",
+      startedAt: capDate,
+      endedAt: capDate,
+      players: [
+        {
+          userUid: alice.uid,
+          seat: 1,
+          result: "won",
+          score: 0,
+          xpAwarded: 25,
+          playedWithFriend: false,
+        },
+      ],
+    });
+    totalCapDayXp += res.players[0]?.xpAwarded ?? 0;
+  }
+  assert.ok(totalCapDayXp <= DAILY_BOT_XP_CAP);
+
+  const seventh = await gamesRepo.finalizeMatchAtomic({
+    matchId: randomUUID(),
+    roomCode: "BOTCAP",
+    gameId: "tic-tac-toe",
+    status: "win",
+    outcome: { type: "win", winnerUid: alice.uid },
+    winnerUid: alice.uid,
+    moveCount: 5,
+    isBot: true,
+    botDifficulty: "hard",
+    startedAt: capDate,
+    endedAt: capDate,
+    players: [
+      {
+        userUid: alice.uid,
+        seat: 1,
+        result: "won",
+        score: 0,
+        xpAwarded: 25,
+        playedWithFriend: false,
+      },
+    ],
+  });
+  assert.equal(seventh.players[0]?.xpAwarded, 0);
+  assert.equal(seventh.players[0]?.botXpCapped, true);
+  assert.equal(seventh.players[0]?.botDailyXpRemaining, 0);
+  assert.equal(seventh.outboxEvents[0]?.event.botXpCapped, true);
 });

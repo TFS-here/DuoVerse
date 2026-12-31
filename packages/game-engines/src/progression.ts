@@ -7,6 +7,10 @@
 
 export const XP_PER_LEVEL_MULTIPLIER = 100;
 
+export const DAILY_BOT_XP_CAP = 150;
+
+export type BotDifficultyLevel = "easy" | "medium" | "hard";
+
 export const MATCH_XP_REWARDS = {
   win: 30,
   draw: 20,
@@ -15,6 +19,19 @@ export const MATCH_XP_REWARDS = {
   forfeit_winner: 30,
   void: 0,
 } as const;
+
+export const BOT_XP_REWARDS = {
+  easy: { win: 10, draw: 6, loss: 3, forfeit_loser: 0, forfeit_winner: 10, void: 0 },
+  medium: { win: 18, draw: 10, loss: 5, forfeit_loser: 0, forfeit_winner: 18, void: 0 },
+  hard: { win: 25, draw: 15, loss: 8, forfeit_loser: 0, forfeit_winner: 25, void: 0 },
+} as const satisfies Record<BotDifficultyLevel, typeof MATCH_XP_REWARDS | Record<keyof typeof MATCH_XP_REWARDS, number>>;
+
+export function computeBotMatchXp(
+  difficulty: BotDifficultyLevel,
+  result: keyof typeof MATCH_XP_REWARDS,
+): number {
+  return BOT_XP_REWARDS[difficulty][result];
+}
 
 export function getXpRequiredForLevel(level: number): number {
   const safeLevel = Math.max(1, Math.floor(level));

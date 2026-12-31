@@ -13,6 +13,7 @@ import {
 import Redis from "ioredis";
 import type { DefaultEventsMap, Namespace, Socket } from "socket.io";
 import {
+  BOT_PLAYER_UID,
   CONTRACT_VERSION,
   ConversationResyncCommandSchema,
   MatchActionCommandSchema,
@@ -189,7 +190,7 @@ export class RealtimeGateway
       onMatchStarted: (dto) => {
         this.emitRoomState(dto);
         for (const slot of dto.slots) {
-          if (slot) {
+          if (slot && slot.player.uid !== BOT_PLAYER_UID) {
             void this.presence.setInMatch(slot.player.uid, true).then((u) => this.broadcastPresence(u));
           }
         }
@@ -613,7 +614,12 @@ export class RealtimeGateway
       payload,
       { requireVerified: true },
       async (data, actor) => {
-        const room = await this.rooms.createRoom(actor.uid, data.gameId);
+        const room = await this.rooms.createRoom(
+          actor.uid,
+          data.gameId,
+          undefined,
+          data.botDifficulty,
+        );
         actor.activeRoomCode = room.code;
         await socket.join(`room:${room.code}`);
         this.emitRoomState(room);

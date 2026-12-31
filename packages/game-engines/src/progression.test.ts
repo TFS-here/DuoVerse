@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyXpGain, getXpRequiredForLevel, MATCH_XP_REWARDS } from "./progression.ts";
+import {
+  applyXpGain,
+  BOT_XP_REWARDS,
+  computeBotMatchXp,
+  DAILY_BOT_XP_CAP,
+  getXpRequiredForLevel,
+  MATCH_XP_REWARDS,
+} from "./progression.ts";
 
 test("getXpRequiredForLevel follows level * 100 rule", () => {
   assert.equal(getXpRequiredForLevel(1), 100);
@@ -25,4 +32,14 @@ test("applyXpGain handles single and multi-level rollovers cleanly", () => {
     xp: 50,
     leveledUp: false,
   });
+});
+
+test("computeBotMatchXp scales by difficulty and returns 0 on forfeit loss or void", () => {
+  assert.equal(DAILY_BOT_XP_CAP, 150);
+  assert.equal(computeBotMatchXp("easy", "win"), BOT_XP_REWARDS.easy.win);
+  assert.equal(computeBotMatchXp("medium", "draw"), 10);
+  assert.equal(computeBotMatchXp("hard", "win"), 25);
+  assert.equal(computeBotMatchXp("hard", "loss"), 8);
+  assert.equal(computeBotMatchXp("hard", "forfeit_loser"), 0);
+  assert.equal(computeBotMatchXp("medium", "void"), 0);
 });

@@ -9,6 +9,27 @@ export const CatalogGameIdSchema = z.enum([
   "fruit-slicer",
 ]);
 
+export const BotDifficultySchema = z.enum(["easy", "medium", "hard"]);
+export type BotDifficulty = z.infer<typeof BotDifficultySchema>;
+
+/** Reserved synthetic UID for DuoBot (matches UidSchema: omits 0, O, 1, I). */
+export const BOT_PLAYER_UID = "DV-DBTT-PLR2" as const;
+
+export const BOT_DISPLAY_NAMES: Readonly<Record<BotDifficulty, string>> = {
+  easy: "DuoBot · Easy",
+  medium: "DuoBot · Medium",
+  hard: "DuoBot · Hard",
+};
+
+export const BOT_AVATAR_CONFIG = {
+  bg: "#132E33",
+  skin: "#C8D3DC",
+  hair: "#1F2933",
+  outfit: "#4DD0C4",
+  hairStyle: "short",
+  accessory: "phones",
+} as const;
+
 export const MemoryFaceIdSchema = z.enum([
   "star",
   "heart",

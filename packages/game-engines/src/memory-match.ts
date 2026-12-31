@@ -320,3 +320,90 @@ export function pickSimulatedCardFlip(
   const idx = Math.floor(rng() * available.length);
   return available[idx] ?? available[0] ?? null;
 }
+
+const MEMORY_RECALL_CHANCE = {
+  easy: 0.35,
+  medium: 0.72,
+  hard: 0.96,
+} as const;
+
+/**
+ * Updates the bot's fair observed-memory map using ONLY currently face-up cards
+ * and pruning already-matched cards so stored Redis memory stays tiny.
+ */
+export function rememberRevealedCards(
+  knownFaces: Readonly<Record<number, MemoryFaceId>> | undefined,
+  state: MemoryMatchState,
+): Record<number, MemoryFaceId> {
+  const next: Record<number, MemoryFaceId> = {};
+  if (knownFaces) {
+    for (const [rawIdx, face] of Object.entries(knownFaces)) {
+      const idx = Number(rawIdx);
+      if (Number.isInteger(idx) && state.deck[idx]?.matchedBy === null) {
+        next[idx] = face;
+      }
+    }
+  }
+  for (const idx of state.revealedIndices) {
+    const card = state.deck[idx];
+    if (card && card.matchedBy === null) {
+      next[idx] = card.face;
+    }
+  }
+  return next;
+}
+
+/**
+ * Strictly fair bot card selector for Memory Match:
+ * ONLY inspects `knownFaces` (previously revealed public cards) and the single
+ * currently face-up card (`state.revealedIndices[0]`) — NEVER peeks at hidden faces.
+ */
+export function pickBotCardFlip(
+  state: MemoryMatchState,
+  knownFaces: Readonly<Record<number, MemoryFaceId>>,
+  difficulty: "easy" | "medium" | "hard",
+  rng: () => number = Math.random,
+): number | null {
+  if (state.pendingMismatch || state.outcome !== null) return null;
+  const available = getAvailableCardIndices(state);
+  if (available.length === 0) return null;
+
+  const recall = MEMORY_RECALL_CHANCE[difficulty];
+  const availableSet = new Set(available);
+
+  // Second flip: match the currently revealed face-up card if recalled from `knownFaces`.
+  if (state.revealedIndices.length === 1) {
+    const firstIdx = state.revealedIndices[0]!;
+    const revealedFace = state.deck[firstIdx]?.face;
+    if (revealedFace) {
+      const rememberedMatch = available.find((idx) => knownFaces[idx] === revealedFace);
+      if (rememberedMatch !== undefined && rng() < recall) {
+        return rememberedMatch;
+      }
+    }
+    const unseen = available.filter((idx) => !(idx in knownFaces));
+    const pool = difficulty !== "easy" && unseen.length > 0 ? unseen : available;
+    return pool[Math.floor(rng() * pool.length)] ?? pool[0] ?? null;
+  }
+
+  // First flip: if bot recalls any matching unmatched pair in `knownFaces`, start it.
+  const seenByFace = new Map<MemoryFaceId, number>();
+  let knownPairStart: number | null = null;
+  for (const idx of available) {
+    const face = knownFaces[idx];
+    if (!face || !availableSet.has(idx)) continue;
+    if (seenByFace.has(face)) {
+      knownPairStart = seenByFace.get(face)!;
+      break;
+    }
+    seenByFace.set(face, idx);
+  }
+  if (knownPairStart !== null && rng() < recall) {
+    return knownPairStart;
+  }
+
+  // Otherwise explore unseen cards (medium/hard) to expand memory safely.
+  const unseen = available.filter((idx) => !(idx in knownFaces));
+  const pool = difficulty !== "easy" && unseen.length > 0 ? unseen : available;
+  return pool[Math.floor(rng() * pool.length)] ?? pool[0] ?? null;
+}

@@ -17,6 +17,7 @@ export const INVITE_TTL_MS = 2 * 60 * 1_000; // 2 minutes
 export const COUNTDOWN_MS = 3_000; // 3 seconds
 export const DISCONNECT_GRACE_MS = 30_000; // 30 seconds
 export const MEMORY_MISMATCH_MS = 1_000; // 1 second
+export const BOT_MOVE_DELAY_MS = 550; // 550ms natural pacing for server-authoritative bot moves
 export const MATCHMAKING_TTL_SECONDS = 60; // 60s queue timeout
 export const TIMER_LEASE_MS = 10_000; // 10s atomic worker claim lease
 export const TIMER_POLL_INTERVAL_MS = 250; // 250ms distributed poll tick

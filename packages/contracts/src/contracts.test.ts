@@ -4,6 +4,8 @@ import {
   ApiErrorCodeSchema,
   ApiErrorEnvelopeSchema,
   AuthSessionResponseSchema,
+  BOT_PLAYER_UID,
+  BotDifficultySchema,
   ConversationDetailSchema,
   ConversationRemovedEventSchema,
   ConversationResyncCommandSchema,
@@ -11,6 +13,7 @@ import {
   ConversationsInboxResponseSchema,
   ConversationUpdatedEventSchema,
   CreateReportRequestSchema,
+  CreateRoomRequestSchema,
   CursorPaginationQuerySchema,
   MarkConversationReadResponseSchema,
   MatchActionCommandSchema,
@@ -32,6 +35,7 @@ import {
   RoomChatMessageSchema,
   RoomChatSendCommandSchema,
   RoomCodeSchema,
+  RoomCreateCommandSchema,
   RoomReadyCommandSchema,
   SendMessageRequestSchema,
   SettingsSchema,
@@ -660,6 +664,45 @@ test("M13.3 Socket.IO messaging contracts stay strict and never expose leaseToke
       lastDeliveredSeq: 2,
       peerLastDeliveredSeq: 2,
       readOnly: false,
+    }).success,
+    true,
+  );
+});
+
+test("vs-Bot contracts validate BotDifficulty, reserved BOT_PLAYER_UID, and capped match:ended fields", () => {
+  assert.equal(UidSchema.safeParse(BOT_PLAYER_UID).success, true);
+  assert.equal(BotDifficultySchema.safeParse("easy").success, true);
+  assert.equal(BotDifficultySchema.safeParse("medium").success, true);
+  assert.equal(BotDifficultySchema.safeParse("hard").success, true);
+  assert.equal(BotDifficultySchema.safeParse("impossible").success, false);
+
+  assert.equal(
+    CreateRoomRequestSchema.safeParse({ gameId: "tic-tac-toe", botDifficulty: "hard" }).success,
+    true,
+  );
+  assert.equal(
+    CreateRoomRequestSchema.safeParse({ gameId: "tic-tac-toe", botDifficulty: "bad" }).success,
+    false,
+  );
+  assert.equal(
+    RoomCreateCommandSchema.safeParse({ gameId: "memory-match", botDifficulty: "medium" }).success,
+    true,
+  );
+  assert.equal(
+    MatchEndedDeliveryEnvelopeSchema.safeParse({
+      eventId: "match-ended:11111111-1111-4111-8111-111111111111:DV-ALCE-2345",
+      deliveryAttemptId: "22222222-2222-4222-8222-222222222222",
+      event: {
+        eventId: "match-ended:11111111-1111-4111-8111-111111111111:DV-ALCE-2345",
+        code: "K7QM4X",
+        matchId: "11111111-1111-4111-8111-111111111111",
+        outcome: { type: "win", winnerUid: "DV-ALCE-2345" },
+        xpAwardedForYou: 0,
+        newLevel: 2,
+        newXp: 40,
+        botXpCapped: true,
+        botDailyXpRemaining: 0,
+      },
     }).success,
     true,
   );
