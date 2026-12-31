@@ -214,27 +214,26 @@ function makeGridSlots(
   return slots;
 }
 
-const BASE_FUNNEL_RAMPS: readonly RampSpec[] = [
-  // Left & right upper angled chutes feeding smoothly into the glass pit mouth
-  { x1: -3.55, y1: 0.72, x2: -2.05, y2: -1.18, thickness: 0.16, style: "walnut" },
-  { x1: 3.55, y1: 0.72, x2: 2.05, y2: -1.18, thickness: 0.16, style: "walnut" },
-];
+// Outer cabinet funnel walls already sweep cleanly from (±halfWidth, 0.72) → (±pitHalfWidth, pitMouthY)
+const BASE_FUNNEL_RAMPS: readonly RampSpec[] = [];
 
 const TWIN_CHUTE_RAMPS: readonly RampSpec[] = [
-  { x1: -3.55, y1: 0.9, x2: -1.35, y2: -0.45, thickness: 0.16, style: "walnut" },
-  { x1: 3.55, y1: 0.9, x2: 1.35, y2: -0.45, thickness: 0.16, style: "walnut" },
-  { x1: -2.55, y1: -0.95, x2: -1.45, y2: -1.78, thickness: 0.13, style: "brass" },
-  { x1: 2.55, y1: -0.95, x2: 1.45, y2: -1.78, thickness: 0.13, style: "brass" },
+  { x1: -3.55, y1: 0.72, x2: -1.45, y2: -0.45, thickness: 0.16, style: "walnut" },
+  { x1: 3.55, y1: 0.72, x2: 1.45, y2: -0.45, thickness: 0.16, style: "walnut" },
+  // Lower brass guide shelves stop cleanly above the crystal glass rim (never piercing it!)
+  { x1: -2.42, y1: -0.82, x2: -1.42, y2: -1.42, thickness: 0.12, style: "brass" },
+  { x1: 2.42, y1: -0.82, x2: 1.42, y2: -1.42, thickness: 0.12, style: "brass" },
 ];
 
 const SPLIT_RAMP_CHUTES: readonly RampSpec[] = [
-  { x1: -3.55, y1: 0.85, x2: -1.85, y2: -0.22, thickness: 0.16, style: "walnut" },
-  { x1: 3.55, y1: 0.85, x2: 1.85, y2: -0.22, thickness: 0.16, style: "walnut" },
+  { x1: -3.55, y1: 0.72, x2: -1.85, y2: -0.22, thickness: 0.16, style: "walnut" },
+  { x1: 3.55, y1: 0.72, x2: 1.85, y2: -0.22, thickness: 0.16, style: "walnut" },
   // Small center splitter V
   { x1: -0.82, y1: -0.35, x2: 0, y2: 0.16, thickness: 0.12, style: "brass" },
   { x1: 0.82, y1: -0.35, x2: 0, y2: 0.16, thickness: 0.12, style: "brass" },
-  { x1: -2.4, y1: -1.15, x2: -1.35, y2: -1.85, thickness: 0.13, style: "brass" },
-  { x1: 2.4, y1: -1.15, x2: 1.35, y2: -1.85, thickness: 0.13, style: "brass" },
+  // Lower brass deflectors cleanly clear the glass pit rim (`y >= -1.42`)
+  { x1: -2.35, y1: -0.88, x2: -1.35, y2: -1.42, thickness: 0.12, style: "brass" },
+  { x1: 2.35, y1: -0.88, x2: 1.35, y2: -1.42, thickness: 0.12, style: "brass" },
 ];
 
 const DEFAULT_BOOSTERS: Readonly<Record<BoosterKind, number>> = {
@@ -517,12 +516,12 @@ export const FRUIT_DROP_LEVELS: readonly FruitDropLevelSpec[] = [
     fruitTypeCount: 8,
     slots: makeGridSlots(
       [
-        { y: 4.5, count: 6, spanX: 5.5 },
-        { y: 3.74, count: 6, spanX: 5.1 },
-        { y: 2.98, count: 6, spanX: 5.5 },
-        { y: 2.22, count: 6, spanX: 5.1 },
-        { y: 1.46, count: 6, spanX: 5.4 },
-        { y: 0.92, count: 4, spanX: 3.6 },
+        { y: 4.58, count: 6, spanX: 5.5 },
+        { y: 3.84, count: 6, spanX: 5.1 },
+        { y: 3.1, count: 6, spanX: 5.5 },
+        { y: 2.36, count: 6, spanX: 5.1 },
+        { y: 1.62, count: 6, spanX: 5.4 },
+        { y: 0.88, count: 4, spanX: 3.6 },
       ],
       (_i, r, c) => {
         if (r === 0 && (c === 2 || c === 3)) return { modifier: "mystery" };

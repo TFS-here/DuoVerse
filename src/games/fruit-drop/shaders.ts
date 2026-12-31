@@ -76,9 +76,9 @@ export function createFrostShellMaterial(): THREE.ShaderMaterial {
         vec3 v = normalize(vViewPos);
         float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.1);
         float glintWave = sin((vLocalPos.x + vLocalPos.y) * 9.0 + uTime * 2.2) * 0.5 + 0.5;
-        float sparkle = smoothstep(0.88, 1.0, glintWave) * 0.45;
-        vec3 col = mix(uTint * 0.85, vec3(0.92, 0.99, 1.0), fresnel * 0.7 + sparkle);
-        float alpha = clamp(0.28 + fresnel * 0.46 + sparkle * 0.25, 0.0, 0.78);
+        float sparkle = smoothstep(0.88, 1.0, glintWave) * 0.35;
+        vec3 col = mix(uTint * 0.88, vec3(0.95, 0.99, 1.0), fresnel * 0.72 + sparkle);
+        float alpha = clamp(0.14 + fresnel * 0.42 + sparkle * 0.25, 0.0, 0.58);
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -119,14 +119,15 @@ export function createMysterySwirlMaterial(): THREE.ShaderMaterial {
       void main() {
         vec3 n = normalize(vNormalView);
         vec3 v = normalize(vViewPos);
-        float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.4);
-        float swirl = sin(vUv.x * 12.566 + vUv.y * 8.0 + uTime * 2.4) * 0.5 + 0.5;
-        float swirl2 = cos(vUv.x * 6.283 - vUv.y * 10.0 - uTime * 1.7) * 0.5 + 0.5;
-        vec3 base = mix(uColorA, uColorB, swirl);
-        base = mix(base, uColorC, swirl2 * 0.35);
-        vec3 keyDir = normalize(vec3(0.5, 0.7, 0.6));
-        float spec = pow(max(dot(n, normalize(keyDir + v)), 0.0), 32.0) * 0.75;
-        vec3 col = base * (0.45 + max(dot(n, keyDir), 0.0) * 0.65) + vec3(1.0) * (fresnel * 0.45 + spec);
+        float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.2);
+        float swirl = sin(vUv.x * 12.566 + vUv.y * 8.0 + uTime * 1.4) * 0.5 + 0.5;
+        float swirl2 = cos(vUv.x * 6.283 - vUv.y * 10.0 - uTime * 1.1) * 0.5 + 0.5;
+        vec3 base = mix(vec3(0.24, 0.56, 0.54), vec3(0.84, 0.64, 0.34), swirl * 0.75);
+        base = mix(base, uColorC * 0.85, swirl2 * 0.25);
+        vec3 keyDir = normalize(vec3(-0.45, 0.72, 0.6));
+        float diffuse = max(dot(n, keyDir), 0.0);
+        float spec = pow(max(dot(n, normalize(keyDir + v)), 0.0), 18.0) * 0.32;
+        vec3 col = base * (0.42 + diffuse * 0.62) + vec3(1.0, 0.94, 0.84) * (fresnel * 0.22 + spec);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
