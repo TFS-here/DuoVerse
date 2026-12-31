@@ -9,7 +9,7 @@ import {
   FRUIT_META,
   getFruitDropLevel,
   removeAdjacentTrayPair,
-  tryAppendToTray,
+  tryPushOntoStack,
   type GeneratedFruitNode,
 } from "../../../../packages/game-engines/src/fruit-drop.ts";
 import type { FruitDropHudSnapshot } from "./fruit-drop-scene";
@@ -23,22 +23,23 @@ interface FruitDropFallbackProps {
 
 /**
  * Accessible 2D reduced-motion / non-WebGL fallback for Fruit Funnel.
- * Mirrors the exact 4-slot adjacent-pair glass vessel logic:
- * - Only adjacent matching fruits turn to juice.
- * - Non-adjacent identical fruits stay stacked with another fruit between them.
- * - A 5th fruit entering a full 4-slot vessel loses the level immediately.
+ * Mirrors the exact vertical 1-column glass stack tube with Option B rescue:
+ * - Fruits stack bottom → top (no side space).
+ * - Consecutive matching fruits immediately turn to juice.
+ * - At 4/4 full: if the 5th fruit matches the top fruit (slot 4), both turn to juice (3/4)!
+ *   Otherwise, the 5th fruit overflows and loses the level.
  */
 export function FruitDropFallback({ levelNumber, onHudChange }: FruitDropFallbackProps) {
   const spec = getFruitDropLevel(levelNumber);
   const [rack, setRack] = useState<GeneratedFruitNode[]>(() => buildLevelFruits(spec));
-  const [tray, setTray] = useState<GeneratedFruitNode[]>([]);
+  const [stack, setStack] = useState<GeneratedFruitNode[]>([]);
   const [score, setScore] = useState(0);
   const [combo, setCombo] = useState(0);
   const [comboMax, setComboMax] = useState(0);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    const remainingFruits = rack.length + tray.length;
+    const remainingFruits = rack.length + stack.length;
     const status = failed ? "failed" : remainingFruits === 0 ? "cleared" : "playing";
     onHudChange({
       level: spec.level,
@@ -49,16 +50,16 @@ export function FruitDropFallback({ levelNumber, onHudChange }: FruitDropFallbac
       comboMax,
       remainingFruits,
       totalFruits: spec.slots.length,
-      trayCount: tray.length,
+      trayCount: stack.length,
       trayCapacity: FRUIT_DROP_TRAY_CAPACITY,
-      trayColors: tray.map((n) => FRUIT_META[n.fruitId].color),
+      trayColors: stack.map((n) => FRUIT_META[n.fruitId].color),
       overflowSeconds: failed ? 1 : 0,
       status,
       stars: computeStarRating(failed, comboMax, 4),
       boosters: { ...spec.boosters },
       canUndo: false,
     });
-  }, [combo, comboMax, failed, onHudChange, rack.length, score, spec, tray]);
+  }, [combo, comboMax, failed, onHudChange, rack.length, score, spec, stack]);
 
   const handleTap = (node: GeneratedFruitNode) => {
     if (failed) return;
@@ -78,28 +79,33 @@ export function FruitDropFallback({ levelNumber, onHudChange }: FruitDropFallbac
       .map((item) => ({ ...item, mysteryHidden: false }));
     const nextRack = rack.filter((item) => !releaseIds.has(item.id));
 
-    let nextTray = [...tray];
+    let nextStack = [...stack];
     let matchedCount = 0;
     let overflowed = false;
 
     for (const falling of releasedNodes) {
-      const attempt = tryAppendToTray(nextTray, falling, FRUIT_DROP_TRAY_CAPACITY);
-      if (!attempt.ok) {
+      const pushed = tryPushOntoStack(nextStack, falling, FRUIT_DROP_TRAY_CAPACITY);
+      if (pushed.outcome === "overflow") {
         overflowed = true;
         break;
       }
-      nextTray = attempt.tray;
+      if (pushed.outcome === "rescue_match") {
+        matchedCount += 1;
+        nextStack = pushed.stack;
+      } else {
+        nextStack = pushed.stack;
+      }
 
-      let popped = removeAdjacentTrayPair(nextTray);
+      let popped = removeAdjacentTrayPair(nextStack);
       while (popped) {
         matchedCount += 1;
-        nextTray = popped.tray;
-        popped = removeAdjacentTrayPair(nextTray);
+        nextStack = popped.tray;
+        popped = removeAdjacentTrayPair(nextStack);
       }
     }
 
     setRack(nextRack);
-    setTray(nextTray);
+    setStack(nextStack);
     if (overflowed) {
       setFailed(true);
       return;
@@ -157,29 +163,27 @@ export function FruitDropFallback({ levelNumber, onHudChange }: FruitDropFallbac
         })}
       </div>
 
-      {/* Compact 4-slot glass vessel */}
-      <div className="mx-auto w-full max-w-md rounded-2xl border border-[#e6af53]/40 bg-[#14120e]/85 p-3">
-        <p className="mb-2 text-center text-xs font-medium text-[#e8dfcf]/80">
-          4-slot vessel ({tray.length}/{FRUIT_DROP_TRAY_CAPACITY}) — match side-by-side pairs
+      {/* Narrow vertical 1-column 4-slot glass tube (bottom → top) */}
+      <div className="mx-auto flex flex-col items-center gap-1.5">
+        <p className="text-xs font-medium text-[#e8dfcf]/80">
+          Stack tube ({stack.length}/{FRUIT_DROP_TRAY_CAPACITY})
         </p>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="flex w-28 flex-col-reverse gap-1.5 rounded-2xl border-2 border-[#e6af53]/50 bg-[#14120e]/85 p-2">
           {Array.from({ length: FRUIT_DROP_TRAY_CAPACITY }).map((_, idx) => {
-            const node = tray[idx];
+            const node = stack[idx];
             const meta = node ? FRUIT_META[node.fruitId] : null;
             return (
               <div
                 key={idx}
                 className={cn(
-                  "flex h-16 flex-col items-center justify-center rounded-xl border border-dashed",
+                  "flex h-12 items-center justify-center gap-1.5 rounded-xl border border-dashed",
                   node ? "border-white/30 bg-white/10" : "border-white/15 bg-black/20",
                 )}
               >
                 {meta ? (
                   <>
-                    <span className="h-6 w-6 rounded-full" style={{ backgroundColor: meta.color }} />
-                    <span className="mt-1 text-[10px] font-semibold text-[#f6f1e6]">
-                      {meta.label}
-                    </span>
+                    <span className="h-5 w-5 rounded-full" style={{ backgroundColor: meta.color }} />
+                    <span className="text-[10px] font-semibold text-[#f6f1e6]">{meta.label}</span>
                   </>
                 ) : (
                   <span className="dv-mono text-[10px] text-white/30">{idx + 1}</span>

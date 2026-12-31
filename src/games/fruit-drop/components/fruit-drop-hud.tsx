@@ -256,64 +256,63 @@ export function FruitDropExperience() {
         </div>
       </div>
 
-      {/* Vessel Capacity Alert Pill */}
+      {/* Stack Tube Capacity Alert Pill */}
       {hud.trayCount >= hud.trayCapacity && hud.status === "playing" && (
         <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex justify-center px-3">
           <span className="dv-mono rounded-full border border-[#ff7d7d]/60 bg-[#321212]/82 px-3.5 py-1.5 text-xs font-semibold text-[#ffd1d1] shadow-lg backdrop-blur-md">
-            Vessel full ({hud.trayCount}/{hud.trayCapacity}) — next drop overflows! Use Magnet or Bomb!
+            Tube full ({hud.trayCount}/{hud.trayCapacity}) — match the top fruit to save it!
           </span>
         </div>
       )}
 
-      {/* Bottom Quiet Tray Pips + Hover Readout + Floating Booster Dock */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4">
-        <div className="flex flex-wrap items-center justify-center gap-2">
+      {/* Bottom Quiet Hover Readout + Inline Stack Pips & Floating Booster Dock */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3.5">
+        {hoverInfo && hud.status === "playing" && (
           <div
-            aria-label={`Vessel capacity ${hud.trayCount} of ${hud.trayCapacity}`}
             className={cn(
-              "flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-semibold",
+              "flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium transition-opacity",
               GLASS_PILL,
-              hud.trayCount >= hud.trayCapacity && "border-[#ff7d7d]/60 text-[#ffd1d1]",
             )}
           >
-            <div className="flex items-center gap-1.5" aria-hidden="true">
-              {Array.from({ length: hud.trayCapacity }).map((_, idx) => {
-                const col = hud.trayColors[idx];
-                return (
-                  <span
-                    key={idx}
-                    className={cn(
-                      "h-2.5 w-2.5 rounded-full border transition-all",
-                      col ? "scale-105 border-white/40" : "border-white/25 bg-white/10",
-                    )}
-                    style={col ? { backgroundColor: col } : undefined}
-                  />
-                );
-              })}
-            </div>
-            <span className="dv-mono tabular-nums">
-              {hud.trayCount}/{hud.trayCapacity}
-            </span>
+            <span
+              className="h-2.5 w-2.5 rounded-full ring-1 ring-white/30"
+              style={{ backgroundColor: hoverInfo.color }}
+              aria-hidden="true"
+            />
+            <span className="text-[#fffaf0]">{hoverInfo.label}</span>
+            {hoverInfo.detail && (
+              <span className="text-[#e6af53]">· {hoverInfo.detail}</span>
+            )}
           </div>
+        )}
 
-          {hoverInfo && hud.status === "playing" && (
-            <div
-              className={cn(
-                "flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium transition-opacity",
-                GLASS_PILL,
-              )}
-            >
-              <span
-                className="h-2.5 w-2.5 rounded-full ring-1 ring-white/30"
-                style={{ backgroundColor: hoverInfo.color }}
-                aria-hidden="true"
-              />
-              <span className="text-[#fffaf0]">{hoverInfo.label}</span>
-              {hoverInfo.detail && (
-                <span className="text-[#e6af53]">· {hoverInfo.detail}</span>
-              )}
-            </div>
+        {/* Mobile-only pip pill sits in open orchard air above the dock */}
+        <div
+          aria-label={`Stack height ${hud.trayCount} of ${hud.trayCapacity}`}
+          className={cn(
+            "flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-semibold sm:hidden",
+            GLASS_PILL,
+            hud.trayCount >= hud.trayCapacity && "border-[#ff7d7d]/60 text-[#ffd1d1]",
           )}
+        >
+          <div className="flex items-center gap-1.5" aria-hidden="true">
+            {Array.from({ length: hud.trayCapacity }).map((_, idx) => {
+              const col = hud.trayColors[idx];
+              return (
+                <span
+                  key={idx}
+                  className={cn(
+                    "h-2.5 w-2.5 rounded-full border transition-all",
+                    col ? "scale-105 border-white/40" : "border-white/25 bg-white/10",
+                  )}
+                  style={col ? { backgroundColor: col } : undefined}
+                />
+              );
+            })}
+          </div>
+          <span className="dv-mono tabular-nums">
+            {hud.trayCount}/{hud.trayCapacity}
+          </span>
         </div>
 
         <div
@@ -322,6 +321,34 @@ export function FruitDropExperience() {
             GLASS_PILL,
           )}
         >
+          {/* Desktop inline pip gauge keeps the glass tube's brass base collar 100% unobstructed */}
+          <div
+            aria-label={`Stack height ${hud.trayCount} of ${hud.trayCapacity}`}
+            className={cn(
+              "hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold sm:flex",
+              hud.trayCount >= hud.trayCapacity && "text-[#ffd1d1]",
+            )}
+          >
+            <div className="flex items-center gap-1" aria-hidden="true">
+              {Array.from({ length: hud.trayCapacity }).map((_, idx) => {
+                const col = hud.trayColors[idx];
+                return (
+                  <span
+                    key={idx}
+                    className={cn(
+                      "h-2.5 w-2.5 rounded-full border transition-all",
+                      col ? "scale-105 border-white/45" : "border-white/25 bg-white/10",
+                    )}
+                    style={col ? { backgroundColor: col } : undefined}
+                  />
+                );
+              })}
+            </div>
+            <span className="dv-mono tabular-nums text-[#f6f1e6]">
+              {hud.trayCount}/{hud.trayCapacity}
+            </span>
+          </div>
+          <span className="mx-0.5 hidden h-5 w-px bg-white/15 sm:block" aria-hidden="true" />
           {BOOSTER_ITEMS.map(({ kind, label, Icon }) => {
             const count = hud.boosters[kind];
             const disabled =
@@ -426,10 +453,10 @@ export function FruitDropExperience() {
             ) : (
               <>
                 <h2 className="font-display text-2xl font-semibold text-[#fffaf0]">
-                  Vessel overflowed!
+                  Tube overflowed!
                 </h2>
                 <p className="mt-1.5 text-sm text-[#e8dfcf]/85">
-                  The vessel holds only 4 fruits. Drop identical fruits side-by-side to turn them into juice before a 5th stacks up.
+                  The tube stacks up to 4 fruits tall. Drop matching fruits back-to-back to turn them into juice — at 4/4, matching the top fruit saves you!
                 </p>
                 <div className="mt-5 flex justify-center gap-2.5">
                   <Button size="lg" onClick={() => sceneRef.current?.restart()}>

@@ -16,9 +16,9 @@ import {
   FRUIT_DROP_WORLD,
   FRUIT_META,
   getFruitDropLevel,
-  getTraySlotX,
+  getStackSlotY,
   removeAdjacentTrayPair,
-  tryAppendToTray,
+  tryPushOntoStack,
   type BoosterKind,
   type FruitDropUndoSnapshot,
   type GeneratedFruitNode,
@@ -273,7 +273,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         const isLandscape = aspect >= 1.08;
         const fov = isLandscape ? 28 : 34;
         const vFovRad = (fov * Math.PI) / 180;
-        const fullH = 11.1;
+        const fullH = 11.75;
         const fullW = 9.0;
         const distH = fullH / (2 * Math.tan(vFovRad / 2));
         const distW = fullW / (2 * Math.tan(vFovRad / 2) * aspect);
@@ -463,10 +463,10 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         metalness: 0.4,
       });
 
-      // Curved antique brass J-hook & visible top eyelet ring behind each hanging fruit
+      // Curved antique brass J-hook & visible top eyelet ring anchored flush to back slat wall (`z = -0.66`)
       const hookCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, 0.44, -0.46),
-        new THREE.Vector3(0, 0.48, -0.2),
+        new THREE.Vector3(0, 0.44, -0.67),
+        new THREE.Vector3(0, 0.48, -0.22),
         new THREE.Vector3(0, 0.42, -0.05),
         new THREE.Vector3(0, 0.34, -0.1),
       ]);
@@ -483,8 +483,8 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
       const rivetGeo = new THREE.SphereGeometry(0.046, 10, 8);
       rivetGeo.scale(1, 1, 0.5);
 
-      // Glossy liquid juice splash puddle inside the bottom of the 4-slot glass vessel
-      const juiceSplashGeo = new THREE.CircleGeometry(0.72, 24);
+      // Translucent pouring juice column wave inside the vertical glass cylinder on match
+      const juiceSplashGeo = new THREE.CylinderGeometry(0.49, 0.49, 1.35, 24);
       const juiceSplashMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
@@ -492,11 +492,11 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         depthWrite: false,
       });
       const juiceSplashMesh = new THREE.Mesh(juiceSplashGeo, juiceSplashMat);
-      juiceSplashMesh.position.set(0, FRUIT_DROP_WORLD.pitFloorY + 0.34, 0.36);
-      juiceSplashMesh.scale.set(1.4, 0.52, 1);
+      juiceSplashMesh.position.set(0, FRUIT_DROP_WORLD.pitFloorY + 0.85, 0);
       juiceSplashMesh.visible = false;
       scene.add(juiceSplashMesh);
       let juiceSplashTimer = 0;
+      let dangerBarMesh: THREE.Mesh | null = null;
 
       // Live level & 4-slot tray state
       interface UndoState {
@@ -716,18 +716,18 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         hookGroup.position.set(node.x, node.y, 0);
         const hookTube = new THREE.Mesh(hookTubeGeo, orchardMats.brass);
         const washer = new THREE.Mesh(hookWasherGeo, orchardMats.brassAccent);
-        washer.position.set(0, 0.44, -0.46);
+        washer.position.set(0, 0.44, -0.66);
         const eyelet = new THREE.Mesh(hookEyeGeo, orchardMats.brass);
         eyelet.position.set(0, 0.43, -0.05);
         const leaf = new THREE.Mesh(leafPinGeo, orchardMats.leafPin);
-        leaf.position.set(0.095, 0.49, -0.43);
+        leaf.position.set(0.095, 0.49, -0.63);
         leaf.rotation.z = 0.55;
         hookGroup.add(hookTube, washer, eyelet, leaf);
         stageGroup.add(hookGroup);
 
         // Grounding contact shadow disc behind hanging fruit
         const shadowDisc = new THREE.Mesh(shadowDiscGeo, orchardMats.contactShadowMat);
-        shadowDisc.position.set(node.x + 0.09, node.y - 0.1, -0.445);
+        shadowDisc.position.set(node.x + 0.09, node.y - 0.1, -0.65);
         stageGroup.add(shadowDisc);
 
         let iceMesh: THREE.Mesh | null = null;
@@ -809,7 +809,8 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
           trackLevelGeo(new RoundedBoxGeometry(halfWidth * 2 + 0.56, fullCabH - 0.12, 0.22, 2, 0.05)),
           orchardMats.oakSlats,
         );
-        backPlate.position.set(0, cabCenterY, -0.58);
+        // Push honey-oak slat back wall behind the 0.60m cylindrical tube so zero brass ring clips the wall!
+        backPlate.position.set(0, cabCenterY, -0.78);
         backPlate.receiveShadow = true;
         backPlate.matrixAutoUpdate = false;
         backPlate.updateMatrix();
@@ -835,9 +836,9 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         topBrassTrim.position.set(0, topY + 0.11, 0.52);
         stageGroup.add(topBrassTrim);
 
-        // Grounded wide timber terrace ledge beneath the glass pit
+        // Grounded wide timber terrace ledge beneath the vertical glass tube
         const baseLedge = new THREE.Mesh(
-          trackLevelGeo(new RoundedBoxGeometry(pitHalfWidth * 2 + 3.8, 0.38, 1.9, 3, 0.08)),
+          trackLevelGeo(new RoundedBoxGeometry(halfWidth * 2 + 1.2, 0.38, 1.9, 3, 0.08)),
           orchardMats.walnutFrame,
         );
         baseLedge.position.set(0, pitFloorY - 0.22, 0.08);
@@ -847,71 +848,82 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
         baseLedge.updateMatrix();
         stageGroup.add(baseLedge);
 
-        // Recessed brass/oak pit floor cushion inside the compact 4-slot crystal vessel
-        const pitFloorMat = new THREE.Mesh(
-          trackLevelGeo(new RoundedBoxGeometry(pitHalfWidth * 2 - 0.06, 0.16, 0.96, 2, 0.04)),
-          orchardMats.pitCushion,
-        );
-        pitFloorMat.position.set(0, pitFloorY - 0.02, 0);
-        pitFloorMat.receiveShadow = true;
-        stageGroup.add(pitFloorMat);
-
-        // 4 subtle recessed slot cradles + 3 short satin-brass divider fins so players count 1-2-3-4 at a glance
-        const dividerGeo = trackLevelGeo(new RoundedBoxGeometry(0.055, 0.36, 0.72, 2, 0.02));
-        const cradleGeo = trackLevelGeo(new RoundedBoxGeometry(0.76, 0.045, 0.74, 2, 0.018));
-        for (let i = 0; i < FRUIT_DROP_TRAY_CAPACITY; i += 1) {
-          const sx = getTraySlotX(i);
-          const cradle = new THREE.Mesh(cradleGeo, orchardMats.walnutFrame);
-          cradle.position.set(sx, pitFloorY + 0.075, 0);
-          cradle.receiveShadow = true;
-          stageGroup.add(cradle);
-          if (i < FRUIT_DROP_TRAY_CAPACITY - 1) {
-            const divider = new THREE.Mesh(dividerGeo, orchardMats.brassAccent);
-            divider.position.set((sx + getTraySlotX(i + 1)) / 2, pitFloorY + 0.24, 0.04);
-            stageGroup.add(divider);
-          }
-        }
-
-        // Chamfered side & funnel guide rails with inlaid brass glide strips
-        const glassH = pitMouthY - pitFloorY + 0.56;
-        const postTopY = pitFloorY + glassH + 0.02;
+        // Sweeping walnut funnel walls guiding rolling fruits straight into the 1-fruit-wide vertical glass tube (`x = 0`)
+        const tubeH = pitMouthY - pitFloorY;
+        const tubeCenterY = (pitMouthY + pitFloorY) / 2;
         addRoundedBeam(-halfWidth - 0.18, topY + 0.15, -halfWidth - 0.18, 0.72, 0.3, 1.0, orchardMats.walnutFrame);
         addRoundedBeam(halfWidth + 0.18, topY + 0.15, halfWidth + 0.18, 0.72, 0.3, 1.0, orchardMats.walnutFrame);
-        addRoundedBeam(-halfWidth, 0.72, -pitHalfWidth, pitMouthY, 0.24, 0.94, orchardMats.walnutFrame, true);
-        addRoundedBeam(halfWidth, 0.72, pitHalfWidth, pitMouthY, 0.24, 0.94, orchardMats.walnutFrame, true);
-        // Brass pit posts rise snugly to match the exact top lip of the crystal glass front pane
-        addRoundedBeam(-pitHalfWidth - 0.11, postTopY, -pitHalfWidth - 0.11, pitFloorY, 0.22, 1.02, orchardMats.brass);
-        addRoundedBeam(pitHalfWidth + 0.11, postTopY, pitHalfWidth + 0.11, postTopY - glassH - 0.02, 0.22, 1.02, orchardMats.brass);
+        addRoundedBeam(-halfWidth, 0.72, -pitHalfWidth - 0.06, pitMouthY, 0.24, 0.94, orchardMats.walnutFrame, true);
+        addRoundedBeam(halfWidth, 0.72, pitHalfWidth + 0.06, pitMouthY, 0.24, 0.94, orchardMats.walnutFrame, true);
 
-        // 4 Antique brass corner brackets with screw rivets
+        // 2 Top Antique brass corner brackets with screw rivets
         addCornerBracket(-halfWidth - 0.08, topY + 0.06, 0.5);
         addCornerBracket(halfWidth + 0.08, topY + 0.06, 0.5);
-        addCornerBracket(-pitHalfWidth - 0.05, pitFloorY - 0.06, 0.52);
-        addCornerBracket(pitHalfWidth + 0.05, pitFloorY - 0.06, 0.52);
 
-        // Crystal-clear optical glass pit front wall tucked cleanly INSIDE the brass posts
-        const glassFront = new THREE.Mesh(
-          trackLevelGeo(new RoundedBoxGeometry(pitHalfWidth * 2 - 0.02, glassH, 0.06, 2, 0.015)),
+        // Turned antique brass base saucer + collar holding the glass cylinder
+        const baseSaucer = new THREE.Mesh(
+          trackLevelGeo(new THREE.CylinderGeometry(0.76, 0.86, 0.16, 32)),
+          orchardMats.brassAccent,
+        );
+        baseSaucer.position.set(0, pitFloorY + 0.04, 0);
+        baseSaucer.castShadow = quality.enableShadows;
+        baseSaucer.receiveShadow = true;
+        stageGroup.add(baseSaucer);
+
+        const baseCollar = new THREE.Mesh(
+          trackLevelGeo(new THREE.TorusGeometry(0.57, 0.045, 12, 36)),
+          orchardMats.brass,
+        );
+        baseCollar.rotation.x = Math.PI / 2;
+        baseCollar.position.set(0, pitFloorY + 0.12, 0);
+        stageGroup.add(baseCollar);
+
+        // Crystal-clear 1-column cylindrical glass tube (zero side space!)
+        const glassTube = new THREE.Mesh(
+          trackLevelGeo(new THREE.CylinderGeometry(0.55, 0.55, tubeH, 32, 1, true)),
           orchardMats.glassFront,
         );
-        glassFront.position.set(0, pitFloorY + glassH / 2 - 0.02, 0.45);
-        glassFront.matrixAutoUpdate = false;
-        glassFront.updateMatrix();
-        stageGroup.add(glassFront);
+        glassTube.position.set(0, tubeCenterY, 0);
+        stageGroup.add(glassTube);
 
-        const glassTopLip = new THREE.Mesh(
-          trackLevelGeo(new RoundedBoxGeometry(pitHalfWidth * 2 - 0.02, 0.048, 0.11, 2, 0.018)),
+        // Thin bright specular highlight streak along left side of curved glass
+        const glintStrip = new THREE.Mesh(
+          trackLevelGeo(new THREE.PlaneGeometry(0.065, tubeH - 0.14)),
           orchardMats.glassRim,
         );
-        glassTopLip.position.set(0, pitFloorY + glassH - 0.02, 0.45);
-        stageGroup.add(glassTopLip);
+        glintStrip.position.set(-0.34, tubeCenterY, 0.44);
+        glintStrip.rotation.y = -0.42;
+        stageGroup.add(glintStrip);
 
-        // Overflow danger line bar across pit mouth
+        // Brass lip ring framing the narrow top mouth (4-fruit overflow threshold)
+        const topLipRing = new THREE.Mesh(
+          trackLevelGeo(new THREE.TorusGeometry(0.56, 0.042, 12, 36)),
+          orchardMats.brass,
+        );
+        topLipRing.rotation.x = Math.PI / 2;
+        topLipRing.position.set(0, pitMouthY, 0);
+        stageGroup.add(topLipRing);
+
+        // 3 delicate etched brass measurement tick rings marking heights 1, 2, 3 inside the tube
+        for (let tick = 1; tick < FRUIT_DROP_TRAY_CAPACITY; tick += 1) {
+          const ty = getStackSlotY(tick - 1) + FRUIT_DROP_WORLD.slotStepY * 0.5;
+          const tickRing = new THREE.Mesh(
+            trackLevelGeo(new THREE.TorusGeometry(0.56, 0.014, 8, 32, Math.PI)),
+            orchardMats.brassAccent,
+          );
+          tickRing.rotation.x = Math.PI / 2;
+          tickRing.position.set(0, ty, 0);
+          stageGroup.add(tickRing);
+        }
+
+        // Overflow danger rim bar right across the narrow glass mouth (hidden at 0-2/4 so brass lip reads continuous!)
         const dangerBar = new THREE.Mesh(
-          trackLevelGeo(new THREE.PlaneGeometry(pitHalfWidth * 2 + 0.16, 0.1)),
+          trackLevelGeo(new THREE.PlaneGeometry(pitHalfWidth * 2 + 0.14, 0.085)),
           dangerRimMat,
         );
-        dangerBar.position.set(0, overflowLineY, 0.52);
+        dangerBar.position.set(0, overflowLineY + 0.01, 0.6);
+        dangerBar.visible = false;
+        dangerBarMesh = dangerBar;
         stageGroup.add(dangerBar);
 
         // Level sloped chutes with inlaid brass glide strips
@@ -1100,8 +1112,8 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
           rebuildWorldFromNodes(activeLevel, nodes);
           trayIds = snap.trayIds.filter((tid) => Boolean(physics?.fruits.get(tid)));
           trayIds.forEach((tid, slotIdx) => {
-            const tx = getTraySlotX(slotIdx);
-            const ty = FRUIT_DROP_WORLD.slotRestY;
+            const tx = 0;
+            const ty = getStackSlotY(slotIdx);
             physics?.placeRestoredInTray(tid, tx, ty);
             const vis = visuals.get(tid);
             if (vis) {
@@ -1342,23 +1354,23 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
                 if (m) m.position.set(rb.x, rb.y, 0);
               });
 
-              // Capture falling fruits reaching the 4-slot glass vessel mouth
+              // Capture falling fruits reaching the mouth of the narrow 1-column vertical glass tube (`x = 0`)
               if (status === "playing") {
                 const entries = physics.getTrayEntryCandidates();
                 for (const entrant of entries) {
-                  const trayItems = trayIds
+                  const stackItems = trayIds
                     .map((tid) => physics!.fruits.get(tid))
                     .filter((x): x is SimFruitBody => Boolean(x && !x.removed && !x.matching));
                   // Wait briefly if a pair is currently popping so players never lose unfairly mid-juice
                   if (
-                    trayItems.length >= FRUIT_DROP_TRAY_CAPACITY &&
-                    (matchAnims.length > 0 || findAdjacentTrayMatchIndex(trayItems) !== -1)
+                    stackItems.length >= FRUIT_DROP_TRAY_CAPACITY &&
+                    (matchAnims.length > 0 || findAdjacentTrayMatchIndex(stackItems) !== -1)
                   ) {
                     continue;
                   }
-                  const attempt = tryAppendToTray(trayIds, entrant.id, FRUIT_DROP_TRAY_CAPACITY);
-                  if (!attempt.ok) {
-                    // 5th fruit overflows the 4-slot vessel -> LOSE!
+                  const pushed = tryPushOntoStack(stackItems, entrant, FRUIT_DROP_TRAY_CAPACITY);
+                  if (pushed.outcome === "overflow") {
+                    // 5th fruit does NOT match the top fruit -> OVERFLOW LOSE!
                     physics.captureIntoTray(entrant.id);
                     overflowAnimId = entrant.id;
                     overflowAnimTimer = 0;
@@ -1366,28 +1378,49 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
                     overflowTimer = 1;
                     status = "failed";
                     dangerRimMat.uniforms.uIntensity!.value = 1;
+                    if (dangerBarMesh) dangerBarMesh.visible = true;
                     audio.playFail();
                     emitHud();
                     break;
                   }
+                  if (pushed.outcome === "rescue_match") {
+                    // Option B Rescue! 5th fruit matches top (slot 4) -> BOTH burst into juice at the rim (4/4 -> 3/4)!
+                    physics.captureIntoTray(entrant.id);
+                    entrant.currX = 0;
+                    entrant.currY = FRUIT_DROP_WORLD.pitMouthY + 0.16;
+                    const vis = visuals.get(entrant.id);
+                    if (vis) {
+                      if (vis.mysteryMesh) {
+                        vis.mysteryMesh.visible = false;
+                        vis.model.visible = true;
+                      }
+                      vis.squash = 0.28;
+                      vis.squashVel = -1.6;
+                    }
+                    startMatchPair(pushed.matchedTop, pushed.incoming);
+                    pendingMatchTimer = 0.22;
+                    emitHud();
+                    continue;
+                  }
+                  // Normal stack drop onto the vertical tube column
                   physics.captureIntoTray(entrant.id);
-                  trayIds = attempt.tray;
+                  trayIds = pushed.stack.map((s) => s.id);
                   const vis = visuals.get(entrant.id);
                   if (vis) {
                     if (vis.mysteryMesh) {
                       vis.mysteryMesh.visible = false;
                       vis.model.visible = true;
                     }
-                    vis.squash = 0.24;
-                    vis.squashVel = -1.4;
+                    vis.squash = 0.26;
+                    vis.squashVel = -1.5;
                   }
                   audio.playClack(3.2);
-                  // Let the player clearly see two adjacent fruits touch before they turn to juice
+                  // Let the player clearly see the consecutive pair kiss vertically before turning to juice
                   pendingMatchTimer = 0.18;
                   emitHud();
                 }
 
-                // Trigger adjacent-pair juice match (and chain cascades!) after settle delay
+                // Trigger consecutive vertical juice match (and gravity cascades!) after settle delay
                 if (matchAnims.length === 0 && pendingMatchTimer > 0) {
                   pendingMatchTimer -= deltaSec;
                   if (pendingMatchTimer <= 0) {
@@ -1396,21 +1429,23 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
                   }
                 }
 
-                // Rim indicator: calm at 0-2/4, amber warning at 3/4, coral pulse at 4/4!
+                // Rim danger glow: calm/hidden 0-2/4, amber warning 3/4, coral pulse 4/4!
                 const targetDanger =
                   trayIds.length >= 4 ? 0.85 : trayIds.length === 3 ? 0.34 : 0;
                 dangerRimMat.uniforms.uIntensity!.value = targetDanger;
+                if (dangerBarMesh) dangerBarMesh.visible = targetDanger > 0.05;
               }
 
               activePitCount = trayIds.length;
-              const slotDamp = 1 - Math.exp(-13.5 * deltaSec);
+              const slotDamp = 1 - Math.exp(-14.5 * deltaSec);
               trayIds.forEach((tid, slotIdx) => {
                 const f = physics!.fruits.get(tid);
                 if (!f || f.removed || f.matching) return;
-                const tx = getTraySlotX(slotIdx);
-                const ty = FRUIT_DROP_WORLD.slotRestY;
+                const tx = 0;
+                const ty = getStackSlotY(slotIdx);
                 f.currX += (tx - f.currX) * slotDamp;
                 f.currY += (ty - f.currY) * slotDamp;
+                // Smoothly turn cute face upright (+Z) once settled inside the glass tube!
                 f.currAngle += (0 - f.currAngle) * slotDamp;
                 f.prevX = f.currX;
                 f.prevY = f.currY;
@@ -1490,11 +1525,11 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
               if (p >= 1) {
                 spawnBurst(anim.midX, anim.midY, anim.color, quality.tier === "high" ? 26 : 14);
                 spawnRipple(anim.midX, anim.midY, anim.color.getHex(), 1.55, 0.52);
-                // Flash juicy translucent splash inside the glass vessel bottom
+                // Pour translucent colored juice column straight down inside the glass cylinder!
                 juiceSplashMesh.visible = true;
-                juiceSplashMesh.position.set(anim.midX, FRUIT_DROP_WORLD.pitFloorY + 0.36, 0.34);
+                juiceSplashMesh.position.set(0, Math.min(FRUIT_DROP_WORLD.pitMouthY - 0.7, anim.midY), 0);
                 juiceSplashMat.color.copy(anim.color);
-                juiceSplashTimer = 0.55;
+                juiceSplashTimer = 0.58;
                 removeFruitVisual(anim.aId);
                 removeFruitVisual(anim.bId);
                 matchAnims.splice(i, 1);
@@ -1511,12 +1546,16 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
               }
             }
 
-            // Fade juice puddle splash smoothly
+            // Pour & drain translucent juice wave smoothly down the vertical tube
             if (juiceSplashTimer > 0) {
               juiceSplashTimer = Math.max(0, juiceSplashTimer - deltaSec);
-              const jp = juiceSplashTimer / 0.55;
-              juiceSplashMat.opacity = jp * 0.52;
-              juiceSplashMesh.scale.set(1.25 + (1 - jp) * 0.65, 0.45 + (1 - jp) * 0.22, 1);
+              const jp = juiceSplashTimer / 0.58;
+              juiceSplashMat.opacity = jp * 0.54;
+              juiceSplashMesh.position.y = Math.max(
+                FRUIT_DROP_WORLD.pitFloorY + 0.38,
+                juiceSplashMesh.position.y - 2.2 * deltaSec,
+              );
+              juiceSplashMesh.scale.set(1, 0.45 + jp * 0.85, 1);
               if (juiceSplashTimer <= 0) juiceSplashMesh.visible = false;
             }
 
@@ -1587,7 +1626,7 @@ export const FruitDropScene = forwardRef<FruitDropSceneHandle, FruitDropScenePro
             const visibleH = 2 * smoothDist * Math.tan((camSpec.fov * Math.PI) / 360);
             const maxPanY = Math.max(0, (10.5 - visibleH) * 0.52);
 
-            let desiredLookY = 0.22;
+            let desiredLookY = camSpec.isLandscape ? -0.18 : 0.22;
             if (isClosePc && maxPanY > 0.08) {
               const recentWeight = Math.max(0, 1 - (worldElapsed - lastActionTime) / 3.0);
               // Keep the highest hanging fruit row cleanly inside the top viewport margin on tall levels
