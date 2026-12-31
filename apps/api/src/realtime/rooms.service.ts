@@ -1255,6 +1255,38 @@ export class RoomsService {
     };
   }
 
+  async sendTextChat(
+    actorUid: string,
+    room: ServerRoomRecord,
+    text: string,
+    now = new Date(),
+  ): Promise<RoomChatMessageDTO> {
+    const slot = room.slots.find((s) => s?.player.uid === actorUid);
+    if (!slot) {
+      throw new ApiException({
+        status: HttpStatus.FORBIDDEN,
+        code: "FORBIDDEN_ROLE",
+        message: "Only room participants can send chat messages.",
+      });
+    }
+    const peerSlot = room.slots.find((s) => s && s.player.uid !== actorUid);
+    if (peerSlot && (await this.socialRepo.isBlockedEitherWay(actorUid, peerSlot.player.uid))) {
+      throw new ApiException({
+        status: HttpStatus.FORBIDDEN,
+        code: "FORBIDDEN_ROLE",
+        message: "Cannot send messages to this player.",
+      });
+    }
+    return {
+      id: randomUUID(),
+      code: room.code,
+      senderUid: actorUid,
+      senderName: slot.player.nickname,
+      text,
+      createdAtIso: now.toISOString(),
+    };
+  }
+
   // ---------- Game Invitations (enforcing M11 social policies) ----------
 
   async sendInvite(

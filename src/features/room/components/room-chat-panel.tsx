@@ -14,6 +14,7 @@ import {
   PanelRightClose,
   SendHorizontal,
 } from "lucide-react";
+import { ROOM_CHAT_MAX_GRAPHEMES } from "@duoverse/contracts";
 import {
   ChatMarker,
   ChatMessageGroup,
@@ -26,8 +27,6 @@ import { ROOM_PRESET_PHRASES } from "@/lib/constants/room-phrases";
 import { countRawGraphemes } from "@/lib/utils/unicode-text";
 import type { AvatarConfig, Presence } from "@/types";
 import { cn } from "@/lib/utils/cn";
-
-export const ROOM_CHAT_MAX_GRAPHEMES = 280;
 
 export interface RoomChatEntry {
   id: string;
