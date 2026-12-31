@@ -259,7 +259,7 @@ export function AppShell({ pageTitle, children }: AppShellProps) {
 
       <main
         id="main"
-        className="pl-[calc(var(--rail)+16px)] pr-[calc(var(--friends)+16px)] pt-[calc(var(--topbar)+var(--banner-offset)+16px)] sm:pl-[calc(var(--rail)+24px)] sm:pr-[calc(var(--friends)+24px)] sm:pt-[calc(var(--topbar)+var(--banner-offset)+24px)] lg:pl-[calc(var(--rail)+32px)] lg:pr-[calc(var(--friends)+32px)]"
+        className="pl-[calc(var(--rail)+16px)] pr-[calc(var(--friends)+16px)] pt-[calc(var(--topbar)+var(--banner-offset)+env(safe-area-inset-top)+16px)] sm:pl-[calc(var(--rail)+24px)] sm:pr-[calc(var(--friends)+24px)] sm:pt-[calc(var(--topbar)+var(--banner-offset)+env(safe-area-inset-top)+24px)] lg:pl-[calc(var(--rail)+32px)] lg:pr-[calc(var(--friends)+32px)]"
         style={{
           paddingBottom: keyboardOpen
             ? "24px"

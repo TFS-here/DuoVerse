@@ -2,6 +2,12 @@
 @import "./tokens.css";
 
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
+
   html,
   body {
     background-color: var(--bg-base);
@@ -11,6 +17,7 @@
     line-height: 24px;
     min-height: 100dvh;
     overflow-x: clip;
+    overscroll-behavior: none;
     caret-color: var(--primary);
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
@@ -59,6 +66,17 @@
     cursor: pointer;
     background: none;
     border: 0;
+  }
+
+  /* Kill 300ms tap delay and long-press label selection on native-style controls */
+  button,
+  a,
+  [role="button"],
+  [role="tab"] {
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 
   button:disabled {
@@ -166,6 +184,25 @@
 .dv-mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Native-feel horizontal touch strip (chips, subnavs) — keeps vertical scroll with page */
+.dv-scroll-x {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dv-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+/* Inner vertical scrollers contain momentum bounce instead of chaining to page */
+.dv-scroll-y {
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Skeleton surface (calm, zero noisy shimmer) */

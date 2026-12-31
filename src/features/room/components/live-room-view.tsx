@@ -599,7 +599,7 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
       </section>
 
       {/* Player Slots */}
-      <section className="grid gap-3 sm:grid-cols-2">
+      <section className="grid grid-cols-2 gap-2 sm:gap-3">
         {[0, 1].map((idx) => {
           const slot = liveRoom.slots[idx];
           const isMe = slot?.player.uid === selfUid;
@@ -608,31 +608,44 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
             <div
               key={idx}
               className={cn(
-                "flex items-center justify-between gap-3 rounded-[var(--radius-lg)] border bg-bg-surface p-4",
-                activeTurn ? "border-primary" : "border-border-subtle",
+                "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[var(--radius-lg)] border bg-bg-surface p-2.5 sm:flex-nowrap sm:gap-3 sm:p-4",
+                activeTurn ? "border-primary shadow-brand-glow" : "border-border-subtle",
               )}
             >
               {slot ? (
                 <>
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Avatar
-                      avatar={slot.player.avatar}
-                      label={slot.player.nickname}
-                      size={40}
-                      presence={slot.connected ? "online" : "offline"}
-                    />
+                  <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+                    <span className="shrink-0 sm:hidden">
+                      <Avatar
+                        avatar={slot.player.avatar}
+                        label={slot.player.nickname}
+                        size={32}
+                        presence={slot.connected ? "online" : "offline"}
+                      />
+                    </span>
+                    <span className="hidden shrink-0 sm:inline-flex">
+                      <Avatar
+                        avatar={slot.player.avatar}
+                        label={slot.player.nickname}
+                        size={40}
+                        presence={slot.connected ? "online" : "offline"}
+                      />
+                    </span>
                     <div className="min-w-0">
-                      <b className="block truncate text-sm font-bold text-text-primary">
+                      <b className="block truncate text-[13px] font-bold leading-4 text-text-primary sm:text-sm sm:leading-5">
                         {slot.player.nickname} {isMe ? "(You)" : ""}
                       </b>
-                      <span className="dv-mono block text-xs text-text-muted">
+                      <span className="dv-mono hidden truncate text-xs text-text-muted sm:block">
                         {slot.player.uid} · Seat {idx + 1}
+                      </span>
+                      <span className="block truncate text-[11px] text-text-muted sm:hidden">
+                        Seat {idx + 1}
                       </span>
                     </div>
                   </div>
                   <span
                     className={cn(
-                      "rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                      "rounded-full px-2 py-0.5 text-[11px] font-semibold sm:px-2.5 sm:text-xs",
                       slot.ready
                         ? "bg-success text-text-on-accent"
                         : "bg-bg-raised text-text-secondary",
@@ -648,8 +661,8 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
                   </span>
                 </>
               ) : (
-                <div className="text-sm text-text-muted">
-                  Waiting for opponent — share code{" "}
+                <div className="text-xs text-text-muted sm:text-sm">
+                  Waiting for opponent — code{" "}
                   <b className="dv-mono text-text-primary">{liveRoom.code}</b>
                 </div>
               )}

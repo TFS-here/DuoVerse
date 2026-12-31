@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Figtree, JetBrains_Mono, Noto_Sans_Bengali, Unbounded } from "next/font/google";
 import type { ReactNode } from "react";
 import { PersistentShellLayers } from "@/components/layouts/persistent-shell-layers";
@@ -32,6 +32,15 @@ const notoSansBengali = Noto_Sans_Bengali({
   variable: "--font-noto-bengali",
   display: "swap",
 });
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+  themeColor: "#0e1013",
+  colorScheme: "dark",
+};
 
 export const metadata: Metadata = {
   title: {

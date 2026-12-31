@@ -32,12 +32,12 @@ export function LandingView() {
           aria-labelledby="landing-hero-heading"
           className="dv-surface relative overflow-hidden rounded-[var(--radius-xl)]"
         >
-          <div className="grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:gap-0">
-            <div className="relative z-[1] px-6 pb-2 pt-8 sm:px-10 sm:py-12 lg:py-16">
+          <div className="grid items-center gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:gap-0">
+            <div className="relative z-[1] px-5 pb-1 pt-6 sm:px-10 sm:py-12 lg:py-16">
               <h1
                 id="landing-hero-heading"
                 data-hero-title
-                className="max-w-[15ch] font-display text-[30px] font-semibold leading-[1.16] tracking-[-0.025em] text-text-primary [text-wrap:initial] sm:text-[38px] lg:text-[42px]"
+                className="max-w-[15ch] font-display text-[28px] font-semibold leading-[1.15] tracking-[-0.025em] text-text-primary [text-wrap:initial] sm:text-[38px] lg:text-[42px]"
               >
                 Two friends.{" "}
                 <br />
@@ -47,25 +47,25 @@ export function LandingView() {
               </h1>
               <p
                 data-hero-copy
-                className="mt-4 max-w-[46ch] text-[15px] leading-6 text-text-secondary sm:text-base sm:leading-7"
+                className="mt-3.5 max-w-[46ch] text-[15px] leading-6 text-text-secondary sm:mt-4 sm:text-base sm:leading-7"
               >
                 Share a 6-character room code, play a quick rematch, and stay in your private party
                 call without switching apps.
               </p>
 
-              <div data-hero-actions className="mt-7 flex flex-wrap items-center gap-3">
-                <MagneticButton>
-                  <Button asChild size="lg">
+              <div data-hero-actions className="mt-6 grid grid-cols-2 gap-2.5 sm:mt-7 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+                <MagneticButton className="w-full sm:w-auto">
+                  <Button asChild size="lg" className="w-full sm:w-auto">
                     <Link href={ROUTES.register}>Create account</Link>
                   </Button>
                 </MagneticButton>
-                <Button asChild size="lg" variant="secondary">
+                <Button asChild size="lg" variant="secondary" className="w-full sm:w-auto">
                   <Link href={ROUTES.login}>Log in</Link>
                 </Button>
               </div>
 
               {isMockMode && (
-                <p data-hero-actions className="mt-4 text-sm text-text-muted">
+                <p data-hero-actions className="mt-3.5 text-sm text-text-muted sm:mt-4">
                   <Link href={ROUTES.home} className="underline hover:text-text-primary">
                     Open Home preview
                   </Link>
@@ -73,7 +73,7 @@ export function LandingView() {
               )}
             </div>
 
-            <div className="relative aspect-[4/3] w-full overflow-hidden lg:aspect-auto lg:h-full lg:min-h-[430px]">
+            <div className="relative aspect-[16/13] w-full overflow-hidden sm:aspect-[4/3] lg:aspect-auto lg:h-full lg:min-h-[430px]">
               <HeroBoardClient />
             </div>
           </div>
