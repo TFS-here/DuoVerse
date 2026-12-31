@@ -1,6 +1,15 @@
 import type { CatalogGameId, GameDefinition, GameId } from "@/types";
 
 export const GAMES: Record<CatalogGameId, GameDefinition> = {
+  "fruit-drop": {
+    id: "fruit-drop",
+    name: "Fruit Funnel 3D",
+    category: "arcade",
+    playersLabel: "Solo · 12 lv",
+    roundLengthLabel: "2–4 min",
+    description:
+      "Flick hanging fruits down brass chutes into a glass pit — match identical pairs before it overflows.",
+  },
   "tic-tac-toe": {
     id: "tic-tac-toe",
     name: "Tic Tac Toe",

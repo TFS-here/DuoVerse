@@ -55,3 +55,11 @@ export const MemoryMatchBoard3DDynamic = dynamic(
     ),
   { ssr: false },
 );
+
+export const FruitDropSceneDynamic = dynamic(
+  () =>
+    import("@/games/fruit-drop/components/fruit-drop-scene").then(
+      (m) => m.FruitDropScene,
+    ),
+  { ssr: false },
+);

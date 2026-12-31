@@ -27,6 +27,28 @@ export interface GameRegistryEntry {
  * each game's engine and UI live in an isolated statically imported module under `src/games/`.
  */
 export const GAME_REGISTRY: Readonly<Record<CatalogGameId, GameRegistryEntry>> = {
+  "fruit-drop": {
+    id: "fruit-drop",
+    name: "Fruit Funnel 3D",
+    category: "arcade",
+    minPlayers: 1,
+    maxPlayers: 1,
+    playersLabel: "Solo · 12 lv",
+    roundLengthLabel: "2–4 min",
+    description:
+      "Flick hanging fruits down brass chutes into a glass pit — match identical pairs before it overflows.",
+    howToPlay: [
+      "Tap stuck fruits to knock them down the walnut & brass sloped funnel.",
+      "Two matching fruits touching in the glass pit pop together for combo points.",
+      "Clear ice coatings, roped pairs, moving rails, and mystery orbs across 12 levels.",
+    ],
+    artKey: "fruit-drop",
+    modes: [],
+    turnTimerSeconds: 0,
+    status: "playable",
+    detailRoute: "/play/fruit-drop",
+    canCreateRoom: false,
+  },
   "tic-tac-toe": {
     id: "tic-tac-toe",
     name: "Tic Tac Toe",
@@ -115,10 +137,10 @@ export const GAME_REGISTRY: Readonly<Record<CatalogGameId, GameRegistryEntry>> =
 };
 
 export const ALL_CATALOG_GAME_IDS: readonly CatalogGameId[] = [
+  "fruit-drop",
   "tic-tac-toe",
   "four-in-a-row",
   "memory-match",
-  "fruit-slicer",
 ];
 
 export const ROOM_SUPPORTED_GAME_IDS: readonly GameId[] = [

@@ -15,7 +15,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --experimental-strip-types --test src/tic-tac-toe.test.ts src/four-in-a-row.test.ts src/memory-match.test.ts src/progression.test.ts"
+    "test": "node --experimental-strip-types --test src/tic-tac-toe.test.ts src/four-in-a-row.test.ts src/memory-match.test.ts src/progression.test.ts src/fruit-drop.test.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

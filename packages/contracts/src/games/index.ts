@@ -3,6 +3,7 @@ import { IdempotencyKeySchema, NonEmptyIdSchema, RoomCodeSchema, UidSchema } fro
 
 export const GameIdSchema = z.enum(["tic-tac-toe", "four-in-a-row", "memory-match"]);
 export const CatalogGameIdSchema = z.enum([
+  "fruit-drop",
   "tic-tac-toe",
   "four-in-a-row",
   "memory-match",
