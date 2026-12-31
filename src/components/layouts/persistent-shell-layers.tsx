@@ -7,6 +7,7 @@ import { DevPreviewSwitcher } from "@/components/layouts/dev-preview-switcher";
 import { InviteBanner } from "@/components/layouts/invite-banner";
 import { OverlayRoot } from "@/components/layouts/overlay-root";
 import { ToastRegion } from "@/components/layouts/toast-region";
+import { AnniversaryIntroOverlay } from "@/features/anniversary/components/anniversary-intro-overlay";
 import { ROUTES } from "@/lib/constants/routes";
 import { useIsVirtualKeyboardOpen } from "@/lib/hooks/use-visual-viewport";
 import { isFocusRoomStatus, useRoomSessionStore } from "@/stores/use-room-session-store";
@@ -37,6 +38,7 @@ export function PersistentShellLayers() {
       )}
       <OverlayRoot />
       <ToastRegion />
+      <AnniversaryIntroOverlay />
       {isHomeRoute && <DevPreviewSwitcher />}
     </>
   );

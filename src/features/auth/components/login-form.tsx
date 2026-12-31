@@ -15,6 +15,7 @@ import { ROUTES } from "@/lib/constants/routes";
 import { isMockMode } from "@/lib/env";
 import { mockLogin } from "@/mocks/api/auth";
 import { loginSchema } from "@/schemas/auth.schema";
+import { useAnniversaryIntroStore } from "@/stores/use-anniversary-intro-store";
 import { useMockAccountStore } from "@/stores/use-mock-account-store";
 
 export function LoginForm() {
@@ -73,6 +74,7 @@ export function LoginForm() {
           router.push(ROUTES.suspended);
           return;
         }
+        useAnniversaryIntroStore.getState().queueAfterLogin();
         router.push(session.user.onboardingComplete ? ROUTES.home : ROUTES.welcomeNickname);
         return;
       }
@@ -92,6 +94,7 @@ export function LoginForm() {
         return;
       }
       setPendingVerificationEmail(result.email, true);
+      useAnniversaryIntroStore.getState().queueAfterLogin();
       router.push(ROUTES.home);
     } catch (err) {
       if (err instanceof DuoVerseApiError) {

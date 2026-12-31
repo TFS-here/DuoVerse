@@ -1,5 +1,11 @@
 import type { Metadata, Viewport } from "next";
-import { Figtree, JetBrains_Mono, Noto_Sans_Bengali, Unbounded } from "next/font/google";
+import {
+  Cormorant_Garamond,
+  Figtree,
+  JetBrains_Mono,
+  Noto_Sans_Bengali,
+  Unbounded,
+} from "next/font/google";
 import type { ReactNode } from "react";
 import { PersistentShellLayers } from "@/components/layouts/persistent-shell-layers";
 import { AppProviders } from "@/providers/app-providers";
@@ -33,6 +39,14 @@ const notoSansBengali = Noto_Sans_Bengali({
   display: "swap",
 });
 
+const cormorant = Cormorant_Garamond({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  style: ["normal", "italic"],
+  variable: "--font-editorial",
+  display: "swap",
+});
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
@@ -52,7 +66,7 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  const fontClasses = `${figtree.variable} ${unbounded.variable} ${jetbrainsMono.variable} ${notoSansBengali.variable}`;
+  const fontClasses = `${figtree.variable} ${unbounded.variable} ${jetbrainsMono.variable} ${notoSansBengali.variable} ${cormorant.variable}`;
 
   return (
     <html lang="en" className={fontClasses} data-reduce-motion="system">
