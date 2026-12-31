@@ -26,7 +26,7 @@ import {
 } from "@/games/tic-tac-toe/engine";
 import type { GameMode } from "@/games/registry";
 import { MOCK_PLAYERS } from "@/mocks/fixtures/home";
-import type { GameId, PlayerCard, RoomStatus } from "@/types";
+import type { AvatarConfig, GameId, PlayerCard, RoomStatus } from "@/types";
 
 export interface RoomChatMessage {
   id: string;
@@ -34,6 +34,8 @@ export interface RoomChatMessage {
   text: string;
   isSelf: boolean;
   timestampLabel: string;
+  kind?: "user" | "system";
+  avatar?: AvatarConfig;
 }
 
 interface RoomSessionState {
@@ -67,6 +69,12 @@ interface RoomSessionState {
   rematch: () => void;
   restartLocalMatch: () => void;
   returnToWaitingRoom: () => void;
+  addChatMessage: (
+    senderName: string,
+    text: string,
+    isSelf: boolean,
+    opts?: { kind?: "user" | "system"; avatar?: AvatarConfig },
+  ) => void;
   addPresetMessage: (senderName: string, text: string, isSelf: boolean) => void;
   leaveRoom: () => void;
 }
@@ -129,8 +137,9 @@ export const useRoomSessionStore = create<RoomSessionState>((set, get) => ({
         {
           id: "sys-welcome",
           senderName: "System",
-          text: "Simulated local lobby — preset phrases only until Milestone 8.",
+          text: "Local room preview — type a message, drop an emoji, or tap a quick phrase.",
           isSelf: false,
+          kind: "system",
           timestampLabel: nowTimeLabel(),
         },
       ],
@@ -360,19 +369,24 @@ export const useRoomSessionStore = create<RoomSessionState>((set, get) => ({
       lastMoveError: null,
     }),
 
-  addPresetMessage: (senderName, text, isSelf) =>
+  addChatMessage: (senderName, text, isSelf, opts) =>
     set((state) => ({
       chatMessages: [
-        ...state.chatMessages,
+        ...state.chatMessages.slice(-199),
         {
           id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           senderName,
           text,
           isSelf,
+          kind: opts?.kind ?? "user",
+          avatar: opts?.avatar,
           timestampLabel: nowTimeLabel(),
         },
       ],
     })),
+
+  addPresetMessage: (senderName, text, isSelf) =>
+    get().addChatMessage(senderName, text, isSelf, { kind: "user" }),
 
   leaveRoom: () =>
     set({

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, LogOut, Mic, MicOff, RotateCcw } from "lucide-react";
+import { Copy, LogOut, MessageSquare, Mic, MicOff, RotateCcw } from "lucide-react";
 import {
   ROOM_PRESET_PHRASE_MAP,
   type MatchOutcomeDTO,
@@ -21,11 +21,24 @@ import {
 import { ScrambleTicket } from "@/components/shared/scramble-ticket";
 import { StatusView } from "@/components/shared/status-view";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useAuthSession } from "@/features/auth/hooks/use-auth-session";
 import {
   MatchCelebration,
   MatchIntroBanner,
 } from "@/features/room/components/match-celebration";
+import {
+  RoomChatPanel,
+  RoomChatUnreadBadge,
+  type RoomChatEntry,
+  type RoomQuickPhraseOption,
+} from "@/features/room/components/room-chat-panel";
 import { FourInARowBoard } from "@/games/four-in-a-row/components/four-in-a-row-board";
 import type { FourBoard, FourOutcome } from "@/games/four-in-a-row/engine";
 import { MemoryMatchBoard } from "@/games/memory-match/components/memory-match-board";
@@ -54,6 +67,10 @@ import { cn } from "@/lib/utils/cn";
 const PRESET_ENTRIES = Object.entries(ROOM_PRESET_PHRASE_MAP) as Array<
   [RoomPresetPhraseId, string]
 >;
+
+const LIVE_QUICK_PHRASES: readonly RoomQuickPhraseOption[] = PRESET_ENTRIES.map(
+  ([id, label]) => ({ id, label }),
+);
 
 function mapBoardOutcome(
   outcome: MatchOutcomeDTO,
@@ -128,6 +145,9 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
   const [moveInFlight, setMoveInFlight] = useState(false);
   const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
+  const [chatRailOpen, setChatRailOpen] = useState(true);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [lastReadChatCount, setLastReadChatCount] = useState(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const joinedSocketRoomRef = useRef<string | null>(null);
   const moveInFlightRef = useRef(false);
@@ -433,6 +453,53 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
     if (!ack.ok) pushToast(ack.error.message, "error");
   };
 
+  const liveChatEntries: RoomChatEntry[] = roomChat.map((msg) => ({
+    id: msg.id,
+    senderName: msg.senderName,
+    text: msg.text,
+    isSelf: msg.senderUid === selfUid,
+    timestampLabel: msg.createdAtIso
+      ? new Date(msg.createdAtIso).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : "",
+    avatar:
+      msg.senderUid === selfUid ? selfSlot?.player.avatar : peerSlot?.player.avatar,
+  }));
+
+  const unreadMobileCount = mobileChatOpen
+    ? 0
+    : Math.max(
+        0,
+        liveChatEntries
+          .slice(lastReadChatCount)
+          .filter((entry) => !entry.isSelf).length,
+      );
+
+  const handleOpenMobileChat = () => {
+    setLastReadChatCount(liveChatEntries.length);
+    setMobileChatOpen(true);
+  };
+
+  const liveChatPanel = (
+    <RoomChatPanel
+      messages={liveChatEntries}
+      quickPhrases={LIVE_QUICK_PHRASES}
+      onSendPhrase={(phraseId) => void emitPresetChat(phraseId as RoomPresetPhraseId)}
+      freeTextEnabled={false}
+      disabled={connectionStatus !== "connected"}
+      peerName={peerSlot?.player.nickname}
+      peerPresence={peerSlot ? (peerSlot.connected ? "online" : "offline") : undefined}
+      peerAvatar={peerSlot?.player.avatar}
+      onCollapse={
+        isPlaying || liveRoom.status === "countdown" || liveRoom.status === "result"
+          ? () => setChatRailOpen(false)
+          : undefined
+      }
+    />
+  );
+
   const handleLeave = async () => {
     setConfirmLeaveOpen(false);
     try {
@@ -446,8 +513,8 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
     router.push(ROUTES.play);
   };
 
-  const content = (
-    <div className="mx-auto max-w-[960px] space-y-5">
+  const mainStage = (
+    <div className="flex flex-col gap-4">
       {/* Room Header */}
       <section className="dv-surface flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-xl)] p-4 sm:p-5">
         <div className="min-w-0">
@@ -756,32 +823,6 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
         </section>
       )}
 
-      {/* Preset Room Chat */}
-      <section className="space-y-3 rounded-[var(--radius-xl)] bg-bg-surface p-4 sm:p-5">
-        <div className="flex flex-wrap gap-2">
-          {PRESET_ENTRIES.map(([phraseId, label]) => (
-            <Button
-              key={phraseId}
-              size="sm"
-              variant="secondary"
-              disabled={connectionStatus !== "connected"}
-              onClick={() => void emitPresetChat(phraseId)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-        {roomChat.length > 0 && (
-          <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-[var(--radius-md)] bg-bg-raised p-3 text-xs">
-            {roomChat.slice(-12).map((msg) => (
-              <p key={msg.id} className="text-text-secondary">
-                <b className="text-text-primary">{msg.senderName}:</b> {msg.text}
-              </p>
-            ))}
-          </div>
-        )}
-      </section>
-
       <MatchIntroBanner
         matchKey={isPlaying && match ? `intro-${match.id}` : null}
         p1Name={liveRoom.slots[0]?.player.nickname ?? "Player 1"}
@@ -824,6 +865,37 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
         onConfirm={() => void handleLeave()}
         onCancel={() => setConfirmLeaveOpen(false)}
       />
+
+      <Dialog
+        open={mobileChatOpen}
+        onOpenChange={(open) => {
+          setMobileChatOpen(open);
+          if (!open) setLastReadChatCount(liveChatEntries.length);
+        }}
+      >
+        <DialogContent className="flex h-[min(82dvh,640px)] flex-col overflow-hidden p-0 sm:h-[600px] sm:w-[420px]">
+          <DialogHeader className="shrink-0 border-b border-border-subtle px-4 py-3.5 pr-12">
+            <DialogTitle>Room chat</DialogTitle>
+            <DialogDescription className="mt-0.5 text-xs">
+              Quick phrases are live; custom messages &amp; emojis arrive next.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1">
+            <RoomChatPanel
+              messages={liveChatEntries}
+              quickPhrases={LIVE_QUICK_PHRASES}
+              onSendPhrase={(phraseId) => void emitPresetChat(phraseId as RoomPresetPhraseId)}
+              freeTextEnabled={false}
+              disabled={connectionStatus !== "connected"}
+              peerName={peerSlot?.player.nickname}
+              peerPresence={peerSlot ? (peerSlot.connected ? "online" : "offline") : undefined}
+              peerAvatar={peerSlot?.player.avatar}
+              showHeader={false}
+              inModal
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 
@@ -831,13 +903,45 @@ export function LiveRoomView({ rawCode }: { rawCode: string }) {
     return (
       <FocusLayout
         title={game.name}
-        subtitle={liveRoom.code}
+        subtitle={`Room ${liveRoom.code}`}
         onExitClick={() => setConfirmLeaveOpen(true)}
+        statusBadge={
+          <span className="hidden rounded-full border border-border-subtle bg-bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary sm:inline-block">
+            {connectionStatus === "connected" ? "Live match" : connectionStatus}
+          </span>
+        }
+        headerRight={
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={handleOpenMobileChat}
+            className="lg:hidden"
+            aria-label={
+              unreadMobileCount > 0
+                ? `Open room chat, ${unreadMobileCount} unread`
+                : "Open room chat"
+            }
+          >
+            <MessageSquare className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Chat</span>
+            <RoomChatUnreadBadge count={unreadMobileCount} />
+          </Button>
+        }
+        sidePanel={liveChatPanel}
+        sidePanelOpen={chatRailOpen}
+        onToggleSidePanel={() => setChatRailOpen(true)}
       >
-        {content}
+        {mainStage}
       </FocusLayout>
     );
   }
 
-  return content;
+  return (
+    <div className="mx-auto grid max-w-[1120px] gap-6 lg:grid-cols-[minmax(0,1fr)_364px] lg:items-start">
+      <div className="min-w-0">{mainStage}</div>
+      <div className="h-[440px] overflow-hidden rounded-[var(--radius-xl)] border border-border-subtle shadow-card lg:sticky lg:top-[calc(var(--topbar)+20px)] lg:h-[min(620px,calc(100dvh-var(--topbar)-var(--activity)-56px))]">
+        {liveChatPanel}
+      </div>
+    </div>
+  );
 }

@@ -31,7 +31,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { PresetRoomChat } from "@/features/room/components/preset-room-chat";
+import {
+  RoomChatPanel,
+  RoomChatUnreadBadge,
+} from "@/features/room/components/room-chat-panel";
 import { FourInARowBoard } from "@/games/four-in-a-row/components/four-in-a-row-board";
 import { pickSimulatedColumn } from "@/games/four-in-a-row/engine";
 import { MemoryMatchBoard } from "@/games/memory-match/components/memory-match-board";
@@ -108,7 +111,7 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
   const rematch = useRoomSessionStore((s) => s.rematch);
   const restartLocalMatch = useRoomSessionStore((s) => s.restartLocalMatch);
   const returnToWaitingRoom = useRoomSessionStore((s) => s.returnToWaitingRoom);
-  const addPresetMessage = useRoomSessionStore((s) => s.addPresetMessage);
+  const addChatMessage = useRoomSessionStore((s) => s.addChatMessage);
   const leaveRoom = useRoomSessionStore((s) => s.leaveRoom);
 
   const setActiveRoom = useInviteBannerStore((s) => s.setActiveRoom);
@@ -116,6 +119,8 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
 
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [chatRailOpen, setChatRailOpen] = useState(true);
+  const [lastReadChatCount, setLastReadChatCount] = useState(0);
   const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
   const [turnSeconds, setTurnSeconds] = useState(30);
   const [politeAlert, setPoliteAlert] = useState("");
@@ -353,8 +358,27 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
     );
   };
 
-  const handleSendPhrase = (phrase: string) => {
-    addPresetMessage(hostPlayer.nickname, phrase, true);
+  const unreadMobileCount = mobileChatOpen
+    ? 0
+    : Math.max(
+        0,
+        chatMessages
+          .slice(lastReadChatCount)
+          .filter((msg) => !msg.isSelf && msg.kind !== "system" && msg.senderName !== "System")
+          .length,
+      );
+
+  const handleOpenMobileChat = () => {
+    setLastReadChatCount(chatMessages.length);
+    setMobileChatOpen(true);
+  };
+
+  const handleSendPhrase = (_phraseId: string, label: string) => {
+    addChatMessage(hostPlayer.nickname, label, true, { avatar: hostPlayer.avatar });
+  };
+
+  const handleSendText = (text: string) => {
+    addChatMessage(hostPlayer.nickname, text, true, { avatar: hostPlayer.avatar });
   };
 
   const handleExitRoomConfirmed = () => {
@@ -415,7 +439,16 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
                     : `Waiting for ${opponentPlayer.nickname}`;
 
     const chatPanel = (
-      <PresetRoomChat messages={chatMessages} onSendPhrase={handleSendPhrase} />
+      <RoomChatPanel
+        messages={chatMessages}
+        onSendPhrase={handleSendPhrase}
+        onSendText={handleSendText}
+        freeTextEnabled
+        peerName={opponentPlayer.nickname}
+        peerPresence={opponentPlayer.presence}
+        peerAvatar={opponentPlayer.avatar}
+        onCollapse={() => setChatRailOpen(false)}
+      />
     );
 
     const p1ScoreLabel =
@@ -444,17 +477,24 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => setMobileChatOpen(true)}
+            onClick={handleOpenMobileChat}
             className="lg:hidden"
-            aria-label="Open room chat"
+            aria-label={
+              unreadMobileCount > 0
+                ? `Open room chat, ${unreadMobileCount} unread`
+                : "Open room chat"
+            }
           >
-            <MessageSquare className="h-4 w-4" aria-hidden="true" />
+            <MessageSquare className="size-4" aria-hidden="true" />
             <span className="hidden sm:inline">Chat</span>
+            <RoomChatUnreadBadge count={unreadMobileCount} />
           </Button>
         }
         sidePanel={chatPanel}
+        sidePanelOpen={chatRailOpen}
+        onToggleSidePanel={() => setChatRailOpen(true)}
       >
-        <div className="space-y-5">
+        <div className="flex flex-col gap-4">
           <MockNotice
             message={
               mode === "local_2p"
@@ -654,17 +694,31 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
         </div>
 
         {/* Mobile Chat Bottom Sheet */}
-        <Dialog open={mobileChatOpen} onOpenChange={setMobileChatOpen}>
-          <DialogContent>
-            <DialogHeader>
+        <Dialog
+          open={mobileChatOpen}
+          onOpenChange={(open) => {
+            setMobileChatOpen(open);
+            if (!open) setLastReadChatCount(chatMessages.length);
+          }}
+        >
+          <DialogContent className="flex h-[min(82dvh,640px)] flex-col overflow-hidden p-0 sm:h-[600px] sm:w-[420px]">
+            <DialogHeader className="shrink-0 border-b border-border-subtle px-4 py-3.5 pr-12">
               <DialogTitle>Room chat</DialogTitle>
-              <DialogDescription>Preset phrases only until Milestone 8.</DialogDescription>
+              <DialogDescription className="mt-0.5 text-xs">
+                Type a message, pick an emoji, or tap a quick phrase.
+              </DialogDescription>
             </DialogHeader>
-            <div className="mt-3">
-              <PresetRoomChat
+            <div className="min-h-0 flex-1">
+              <RoomChatPanel
                 messages={chatMessages}
                 onSendPhrase={handleSendPhrase}
+                onSendText={handleSendText}
+                freeTextEnabled
+                peerName={opponentPlayer.nickname}
+                peerPresence={opponentPlayer.presence}
+                peerAvatar={opponentPlayer.avatar}
                 showHeader={false}
+                inModal
               />
             </div>
           </DialogContent>
@@ -687,11 +741,11 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
   const canReadyUp = mode === "local_2p" || Boolean(peer);
 
   return (
-    <div className="mx-auto max-w-[1000px] space-y-6">
-      <MockNotice message="Simulated local waiting room — no Socket.IO server or live remote opponent is connected." />
+    <div className="mx-auto flex max-w-[1120px] flex-col gap-5">
+      <MockNotice message="Simulated local waiting room — typed messages & emojis work locally here; no live remote server is connected." />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
-        <div className="space-y-5">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_364px] lg:items-start">
+        <div className="flex flex-col gap-5">
           {/* Code card */}
           <section className="dv-surface flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-xl)] p-5">
             <div>
@@ -819,7 +873,18 @@ export function RoomExperienceView({ rawCode }: RoomExperienceViewProps) {
           </div>
         </div>
 
-        <PresetRoomChat messages={chatMessages} onSendPhrase={handleSendPhrase} />
+        <div className="overflow-hidden rounded-[var(--radius-xl)] border border-border-subtle shadow-card lg:sticky lg:top-[calc(var(--topbar)+20px)] lg:h-[min(620px,calc(100dvh-var(--topbar)-var(--activity)-56px))]">
+          <RoomChatPanel
+            messages={chatMessages}
+            onSendPhrase={handleSendPhrase}
+            onSendText={handleSendText}
+            freeTextEnabled
+            peerName={mode === "local_2p" ? "Player 2" : peer?.nickname}
+            peerPresence={mode === "local_2p" ? "online" : peer?.presence}
+            peerAvatar={mode === "local_2p" ? opponentPlayer.avatar : peer?.avatar}
+            className="h-[440px] lg:h-full"
+          />
+        </div>
       </div>
 
       <ConfirmDialog
