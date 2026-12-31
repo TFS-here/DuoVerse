@@ -8,14 +8,14 @@
  */
 
 export const FRUIT_IDS = [
-  "apple",
-  "lemon",
-  "kiwi",
-  "lime",
-  "pomegranate",
-  "pear",
-  "avocado",
-  "lychee",
+  "peach",
+  "dragon",
+  "strawberry",
+  "orange",
+  "blueberry",
+  "mango",
+  "watermelon",
+  "pineapple",
 ] as const;
 
 export type FruitId = (typeof FRUIT_IDS)[number];
@@ -30,85 +30,154 @@ export interface FruitMeta {
 }
 
 export const FRUIT_META: Readonly<Record<FruitId, FruitMeta>> = {
-  apple: {
-    id: "apple",
-    label: "Apple",
-    color: "#C93B4B",
-    accent: "#F48A95",
-    leafColor: "#4A9454",
-    badge: "A",
-  },
-  lemon: {
-    id: "lemon",
-    label: "Lemon",
-    color: "#F2CC3F",
-    accent: "#FFF3A8",
-    leafColor: "#4E9A59",
-    badge: "L",
-  },
-  kiwi: {
-    id: "kiwi",
-    label: "Kiwi",
-    color: "#8D6846",
-    accent: "#7BD957",
-    leafColor: "#509E46",
-    badge: "K",
-  },
-  lime: {
-    id: "lime",
-    label: "Lime",
-    color: "#5EA63D",
-    accent: "#B9E87D",
-    leafColor: "#3D8040",
-    badge: "M",
-  },
-  pomegranate: {
-    id: "pomegranate",
-    label: "Pomegranate",
-    color: "#A82A3E",
-    accent: "#E86C7E",
-    leafColor: "#4A8052",
+  peach: {
+    id: "peach",
+    label: "Peach",
+    color: "#FF8FA3",
+    accent: "#FFD4C4",
+    leafColor: "#52B05B",
     badge: "P",
   },
-  pear: {
-    id: "pear",
-    label: "Pear",
-    color: "#D4A857",
-    accent: "#F2D89B",
-    leafColor: "#5C8F4B",
-    badge: "R",
+  dragon: {
+    id: "dragon",
+    label: "Dragon Fruit",
+    color: "#E83882",
+    accent: "#FF9AC4",
+    leafColor: "#6CD44A",
+    badge: "D",
   },
-  avocado: {
-    id: "avocado",
-    label: "Avocado",
-    color: "#3F5935",
-    accent: "#A4C977",
-    leafColor: "#2E4728",
-    badge: "V",
+  strawberry: {
+    id: "strawberry",
+    label: "Strawberry",
+    color: "#EA3248",
+    accent: "#FF949E",
+    leafColor: "#4AB553",
+    badge: "S",
   },
-  lychee: {
-    id: "lychee",
-    label: "Lychee",
-    color: "#D95D67",
-    accent: "#F7BAC0",
-    leafColor: "#468C58",
-    badge: "Y",
+  orange: {
+    id: "orange",
+    label: "Orange",
+    color: "#FF8B1F",
+    accent: "#FFD07D",
+    leafColor: "#4DA84B",
+    badge: "O",
+  },
+  blueberry: {
+    id: "blueberry",
+    label: "Blueberry",
+    color: "#5A6DF2",
+    accent: "#A4B8FF",
+    leafColor: "#4863C4",
+    badge: "B",
+  },
+  mango: {
+    id: "mango",
+    label: "Mango",
+    color: "#FFB72B",
+    accent: "#FF785A",
+    leafColor: "#4A9E4E",
+    badge: "M",
+  },
+  watermelon: {
+    id: "watermelon",
+    label: "Watermelon",
+    color: "#33A852",
+    accent: "#FF6B7A",
+    leafColor: "#216E35",
+    badge: "W",
+  },
+  pineapple: {
+    id: "pineapple",
+    label: "Pineapple",
+    color: "#F5B828",
+    accent: "#FFE885",
+    leafColor: "#2F9E6E",
+    badge: "N",
   },
 };
+
+export const FRUIT_DROP_TRAY_CAPACITY = 4;
 
 export const FRUIT_DROP_WORLD = {
   halfWidth: 3.65,
   topY: 5.0,
-  bottomY: -4.75,
-  pitHalfWidth: 2.2,
-  pitFloorY: -4.55,
-  pitMouthY: -2.15,
-  overflowLineY: -1.55,
-  overflowFailSeconds: 3.0,
+  bottomY: -4.85,
+  /** Narrow 1-fruit-wide vertical glass cylinder (`x = 0`) — zero side space! */
+  pitHalfWidth: 0.56,
+  pitFloorY: -4.68,
+  pitMouthY: -1.78,
+  overflowLineY: -1.78,
+  slotBottomY: -4.28,
+  slotStepY: 0.68,
+  trayCapacity: FRUIT_DROP_TRAY_CAPACITY,
+  overflowFailSeconds: 0.1,
   fruitRadius: 0.35,
   rackMinY: 0.95,
   rackMaxY: 4.55,
 } as const;
+
+/** Exact Y center of vertical stack slot `0..3` (0 = bottom floor, 3 = top rim). */
+export function getStackSlotY(slotIndex: number): number {
+  const clamped = Math.max(0, Math.min(FRUIT_DROP_TRAY_CAPACITY - 1, slotIndex));
+  return FRUIT_DROP_WORLD.slotBottomY + clamped * FRUIT_DROP_WORLD.slotStepY;
+}
+
+/**
+ * Returns the lower index `i` of the top-most consecutive matching pair inside the vertical stack,
+ * or `-1` when no two adjacent stacked fruits share the same `fruitId`.
+ * Non-consecutive matches (with another fruit stacked between them) DO NOT match.
+ */
+export function findAdjacentTrayMatchIndex<T extends { readonly fruitId: FruitId }>(
+  stack: readonly T[],
+): number {
+  for (let i = stack.length - 2; i >= 0; i -= 1) {
+    if (stack[i]!.fruitId === stack[i + 1]!.fruitId) return i;
+  }
+  return -1;
+}
+
+/**
+ * Option B vertical stack push rule:
+ * - If stack has `< 4` fruits: stacks on top (`outcome: "stacked"`).
+ * - If stack already has `4` fruits AND incoming fruit matches the TOP (`stack[3]`) fruit:
+ *   RESCUE MATCH! Both turn to juice together, dropping stack to `3/4` (`outcome: "rescue_match"`).
+ * - Otherwise (5th fruit doesn't match top): OVERFLOW LOSE (`outcome: "overflow"`).
+ */
+export type StackPushResult<T> =
+  | { outcome: "stacked"; stack: T[] }
+  | { outcome: "rescue_match"; stack: T[]; matchedTop: T; incoming: T }
+  | { outcome: "overflow"; stack: T[]; incoming: T };
+
+export function tryPushOntoStack<T extends { readonly fruitId: FruitId }>(
+  stack: readonly T[],
+  item: T,
+  capacity = FRUIT_DROP_TRAY_CAPACITY,
+): StackPushResult<T> {
+  if (stack.length < capacity) {
+    return { outcome: "stacked", stack: [...stack, item] };
+  }
+  const top = stack[stack.length - 1]!;
+  if (top.fruitId === item.fruitId) {
+    return {
+      outcome: "rescue_match",
+      stack: stack.slice(0, stack.length - 1),
+      matchedTop: top,
+      incoming: item,
+    };
+  }
+  return { outcome: "overflow", stack: [...stack], incoming: item };
+}
+
+/** Removes the top-most consecutive matching pair from the vertical stack so fruits above drop down. */
+export function removeAdjacentTrayPair<T extends { readonly fruitId: FruitId }>(
+  stack: readonly T[],
+): { matched: [T, T]; matchIndex: number; tray: T[] } | null {
+  const idx = findAdjacentTrayMatchIndex(stack);
+  if (idx === -1) return null;
+  const matched: [T, T] = [stack[idx]!, stack[idx + 1]!];
+  const nextStack = [...stack.slice(0, idx), ...stack.slice(idx + 2)];
+  return { matched, matchIndex: idx, tray: nextStack };
+}
 
 export type FruitModifier = "normal" | "ice" | "rope" | "mystery";
 export type HandSkin = "glove" | "tongs";
@@ -180,6 +249,7 @@ export interface FruitDropUndoSnapshot {
   readonly iceHitsRemaining: number;
   readonly ropePartnerId: string | null;
   readonly mysteryHidden: boolean;
+  readonly inTray?: boolean;
 }
 
 /** Deterministic Mulberry32 PRNG. */

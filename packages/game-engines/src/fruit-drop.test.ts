@@ -6,9 +6,14 @@ import {
   computeLevelXp,
   computeMovingRailX,
   computeStarRating,
+  findAdjacentTrayMatchIndex,
   FRUIT_DROP_LEVELS,
+  FRUIT_DROP_TRAY_CAPACITY,
   FRUIT_DROP_WORLD,
   getFruitDropLevel,
+  getStackSlotY,
+  removeAdjacentTrayPair,
+  tryPushOntoStack,
 } from "./fruit-drop.ts";
 
 test("all 12 Fruit Drop levels have even slot counts, balanced fruit pairs, and symmetric ropes", () => {
@@ -63,4 +68,58 @@ test("scoring, stars, XP, and moving rail helpers behave predictably", () => {
 
   const rail = FRUIT_DROP_LEVELS[8]!.movingRails[0]!;
   assert.equal(computeMovingRailX(rail, 0), rail.baseX);
+});
+
+test("vertical 1-column stack enforces consecutive match, Option B rescue match at 4/4, and overflow lose", () => {
+  assert.equal(FRUIT_DROP_TRAY_CAPACITY, 4);
+  assert.ok(
+    getStackSlotY(0) < getStackSlotY(1) &&
+      getStackSlotY(1) < getStackSlotY(2) &&
+      getStackSlotY(2) < getStackSlotY(3),
+  );
+  assert.ok(getStackSlotY(3) < FRUIT_DROP_WORLD.pitMouthY);
+
+  let stack: Array<{ id: string; fruitId: "peach" | "dragon" | "strawberry" | "orange" | "mango" }> = [];
+  // Interleaved Peach -> Orange -> Peach does NOT match (Orange sits between them)
+  let res = tryPushOntoStack(stack, { id: "1", fruitId: "peach" });
+  assert.equal(res.outcome, "stacked");
+  stack = res.stack;
+  res = tryPushOntoStack(stack, { id: "2", fruitId: "orange" });
+  assert.equal(res.outcome, "stacked");
+  stack = res.stack;
+  res = tryPushOntoStack(stack, { id: "3", fruitId: "peach" });
+  assert.equal(res.outcome, "stacked");
+  stack = res.stack;
+  assert.equal(findAdjacentTrayMatchIndex(stack), -1);
+
+  // 4th fruit Strawberry fills vertical tube (4/4)
+  res = tryPushOntoStack(stack, { id: "4", fruitId: "strawberry" });
+  assert.equal(res.outcome, "stacked");
+  stack = res.stack;
+  assert.equal(stack.length, 4);
+
+  // Option B: 5th fruit matching TOP (Strawberry) RESCUES player and drops stack to 3/4!
+  const rescue = tryPushOntoStack(stack, { id: "5", fruitId: "strawberry" });
+  assert.equal(rescue.outcome, "rescue_match");
+  assert.equal(rescue.stack.length, 3);
+  assert.equal(rescue.matchedTop.id, "4");
+  assert.equal(rescue.incoming.id, "5");
+
+  // 5th fruit NOT matching TOP (Dragon) overflows -> LOSE!
+  const overflow = tryPushOntoStack(stack, { id: "6", fruitId: "dragon" });
+  assert.equal(overflow.outcome, "overflow");
+  assert.equal(overflow.stack.length, 4);
+
+  // Consecutive pair removal pops top-most pair so fruits above drop down cleanly
+  const cascade = [
+    { id: "a", fruitId: "peach" as const },
+    { id: "b", fruitId: "peach" as const },
+  ];
+  const popped = removeAdjacentTrayPair(cascade);
+  assert.ok(popped);
+  assert.deepEqual(
+    popped.matched.map((x) => x.id),
+    ["a", "b"],
+  );
+  assert.equal(popped.tray.length, 0);
 });

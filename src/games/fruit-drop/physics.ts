@@ -11,9 +11,10 @@ import {
 } from "../../../packages/game-engines/src/fruit-drop.ts";
 
 /**
- * Fixed-step 2D XY physics simulation powered by `@dimforge/rapier2d-compat` (per `threejs-physics`).
- * Drives 3D fruit meshes at `(x, y, zLayer)` with `rotation.z = angle` — zero Z-axis tunneling,
- * crisp sloped chute rolling, stable stacking in the glass pit, and kinematic moving rails.
+ * Fixed-step 2D XY physics simulation powered by `@dimforge/rapier2d-compat`.
+ * Fruits hang on the upper rack, roll realistically down the sloped walnut/brass chutes,
+ * and once they reach the mouth of the compact 4-slot glass vessel (`inTray = true`)
+ * they are captured out of Rapier so strict slot-order & adjacent-pair juice rules apply cleanly.
  */
 
 export interface SimFruitBody {
@@ -25,10 +26,11 @@ export interface SimFruitBody {
   ropePartnerId: string | null;
   mysteryHidden: boolean;
   released: boolean;
+  inTray: boolean;
   matching: boolean;
   removed: boolean;
-  body: RAPIER.RigidBody;
-  collider: RAPIER.Collider;
+  body: RAPIER.RigidBody | null;
+  collider: RAPIER.Collider | null;
   prevX: number;
   prevY: number;
   prevAngle: number;
@@ -50,7 +52,7 @@ export interface PhysicsContactCallback {
 }
 
 const FIXED_STEP = 1 / 60;
-const GRAVITY_Y = -12.4;
+const GRAVITY_Y = -12.6;
 
 let rapierReadyPromise: Promise<void> | null = null;
 
@@ -94,8 +96,8 @@ export class FruitDropPhysicsWorld {
     );
     this.world.createCollider(
       RAPIER.ColliderDesc.cuboid(len / 2, thickness / 2)
-        .setFriction(0.28)
-        .setRestitution(0.24),
+        .setFriction(0.24)
+        .setRestitution(0.22),
       body,
     );
   }
@@ -103,17 +105,15 @@ export class FruitDropPhysicsWorld {
   private buildStaticFunnel(spec: FruitDropLevelSpec): void {
     const { halfWidth, pitHalfWidth, pitFloorY, pitMouthY, topY } = FRUIT_DROP_WORLD;
 
-    // Outer left/right safety walls preventing fruits from leaving the playfield
+    // Outer left/right safety walls
     this.addSegmentWall(-halfWidth - 0.14, topY, -halfWidth - 0.14, 0.72, 0.28);
     this.addSegmentWall(halfWidth + 0.14, topY, halfWidth + 0.14, 0.72, 0.28);
 
-    // Tapered glass funnel throat walls guiding sides cleanly into the pit mouth
-    this.addSegmentWall(-halfWidth, 0.72, -pitHalfWidth, pitMouthY, 0.2);
-    this.addSegmentWall(halfWidth, 0.72, pitHalfWidth, pitMouthY, 0.2);
+    // Tapered funnel walls guiding every rolling fruit straight into the 4-slot glass vessel mouth
+    this.addSegmentWall(-halfWidth, 0.72, -pitHalfWidth, pitMouthY, 0.22);
+    this.addSegmentWall(halfWidth, 0.72, pitHalfWidth, pitMouthY, 0.22);
 
-    // Glass pit vertical left/right walls + solid bottom floor
-    this.addSegmentWall(-pitHalfWidth - 0.1, pitMouthY, -pitHalfWidth - 0.1, pitFloorY, 0.2);
-    this.addSegmentWall(pitHalfWidth + 0.1, pitMouthY, pitHalfWidth + 0.1, pitFloorY, 0.2);
+    // Safety bottom catch floor beneath vessel mouth (fruits are normally captured at mouth Y first)
     this.addSegmentWall(-pitHalfWidth - 0.2, pitFloorY - 0.12, pitHalfWidth + 0.2, pitFloorY - 0.12, 0.24);
 
     // Level-specific sloped ramps
@@ -156,7 +156,7 @@ export class FruitDropPhysicsWorld {
       const collider = this.world.createCollider(
         RAPIER.ColliderDesc.ball(n.radius)
           .setRestitution(0.28)
-          .setFriction(0.32)
+          .setFriction(0.28)
           .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
         body,
       );
@@ -170,6 +170,7 @@ export class FruitDropPhysicsWorld {
         ropePartnerId: n.ropePartnerId,
         mysteryHidden: n.mysteryHidden,
         released: false,
+        inTray: false,
         matching: false,
         removed: false,
         body,
@@ -184,10 +185,44 @@ export class FruitDropPhysicsWorld {
     }
   }
 
+  /** Directly places a restored Undo fruit into the vessel without a Rapier body. */
+  placeRestoredInTray(id: string, x: number, y: number): void {
+    const f = this.fruits.get(id);
+    if (!f || f.removed) return;
+    if (f.collider) this.colliderToFruitId.delete(f.collider.handle);
+    if (f.body) this.world.removeRigidBody(f.body);
+    f.body = null;
+    f.collider = null;
+    f.released = true;
+    f.inTray = true;
+    f.mysteryHidden = false;
+    f.iceHitsRemaining = 0;
+    f.prevX = x;
+    f.prevY = y;
+    f.currX = x;
+    f.currY = y;
+    f.prevAngle = 0;
+    f.currAngle = 0;
+  }
+
+  /** Captures a falling fruit out of Rapier once it enters the 4-slot glass vessel mouth. */
+  captureIntoTray(id: string): SimFruitBody | null {
+    const f = this.fruits.get(id);
+    if (!f || f.removed || f.inTray || f.matching) return null;
+    if (f.collider) this.colliderToFruitId.delete(f.collider.handle);
+    if (f.body) this.world.removeRigidBody(f.body);
+    f.body = null;
+    f.collider = null;
+    f.released = true;
+    f.inTray = true;
+    f.mysteryHidden = false;
+    return f;
+  }
+
   /** Converts a stuck hanging fruit into a dynamic rigid body with a crisp flick impulse. */
   releaseFruit(id: string, sideBias: number): SimFruitBody | null {
     const f = this.fruits.get(id);
-    if (!f || f.released || f.removed || f.matching) return null;
+    if (!f || f.released || f.removed || f.matching || !f.body || !f.collider) return null;
 
     const pos = f.body.translation();
     this.world.removeRigidBody(f.body);
@@ -196,22 +231,21 @@ export class FruitDropPhysicsWorld {
     const dynBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(pos.x, pos.y)
-        .setLinearDamping(0.25)
-        .setAngularDamping(0.35),
+        .setLinearDamping(0.22)
+        .setAngularDamping(0.32),
     );
     const dynCol = this.world.createCollider(
       RAPIER.ColliderDesc.ball(f.radius)
         .setDensity(1.0)
-        .setRestitution(0.28)
-        .setFriction(0.3)
+        .setRestitution(0.26)
+        .setFriction(0.26)
         .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       dynBody,
     );
 
-    // Subtle sideways knock & spin mimicking a hand flick
-    const knockX = sideBias * 0.42 + (Math.random() - 0.5) * 0.25;
-    dynBody.setLinvel({ x: knockX, y: -1.15 }, true);
-    dynBody.setAngvel(sideBias * -4.2, true);
+    const knockX = sideBias * 0.4 + (Math.random() - 0.5) * 0.2;
+    dynBody.setLinvel({ x: knockX, y: -1.35 }, true);
+    dynBody.setAngvel(sideBias * -4.0, true);
 
     f.body = dynBody;
     f.collider = dynCol;
@@ -226,9 +260,11 @@ export class FruitDropPhysicsWorld {
     return f;
   }
 
-  /** Re-shuffles remaining unreleased/released fruit types while keeping pairs even. */
+  /** Shuffles only unreleased rack fruit types so fruits already inside the 4-slot tray never shift unfairly. */
   shuffleFruitTypes(): void {
-    const active = [...this.fruits.values()].filter((f) => !f.removed && !f.matching);
+    const active = [...this.fruits.values()].filter(
+      (f) => !f.removed && !f.matching && !f.inTray && !f.released,
+    );
     const types = active.map((f) => f.fruitId);
     for (let i = types.length - 1; i > 0; i -= 1) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -238,27 +274,29 @@ export class FruitDropPhysicsWorld {
     }
     active.forEach((f, idx) => {
       f.fruitId = types[idx]!;
-      if (f.released) {
-        f.body.applyImpulse({ x: (Math.random() - 0.5) * 0.8, y: 1.6 }, true);
-      }
     });
   }
 
-  /** Permanently removes a fruit rigid body from the physics world. */
+  /** Permanently removes a fruit rigid body (if still in Rapier) and marks it removed. */
   removeFruit(id: string): void {
     const f = this.fruits.get(id);
     if (!f || f.removed) return;
     f.removed = true;
-    this.colliderToFruitId.delete(f.collider.handle);
-    this.world.removeRigidBody(f.body);
+    if (f.collider) this.colliderToFruitId.delete(f.collider.handle);
+    if (f.body) this.world.removeRigidBody(f.body);
+    f.body = null;
+    f.collider = null;
   }
 
-  /** Freezes a matching fruit briefly while the magnetic pull/pop animation plays. */
+  /** Freezes a matching fruit briefly while the juice splash animation plays. */
   freezeForMatch(id: string): void {
     const f = this.fruits.get(id);
     if (!f || f.removed) return;
     f.matching = true;
-    f.body.setBodyType(RAPIER.RigidBodyType.Fixed, true);
+    if (f.collider) this.colliderToFruitId.delete(f.collider.handle);
+    if (f.body) this.world.removeRigidBody(f.body);
+    f.body = null;
+    f.collider = null;
   }
 
   /** Fixed-step update returning interpolation factor `alpha` in [0, 1). */
@@ -268,7 +306,6 @@ export class FruitDropPhysicsWorld {
     while (this.accumulator >= FIXED_STEP) {
       this.simTimeSec += FIXED_STEP;
 
-      // Update kinematic moving brass rails before stepping
       for (const railBody of this.movingRails) {
         const spec = this.levelSpec.movingRails[railBody.specIdx]!;
         const nx = computeMovingRailX(spec, this.simTimeSec);
@@ -279,7 +316,7 @@ export class FruitDropPhysicsWorld {
       this.world.step(this.eventQueue);
 
       for (const f of this.fruits.values()) {
-        if (f.removed || !f.released || f.matching) continue;
+        if (f.removed || !f.released || f.inTray || f.matching || !f.body) continue;
         f.prevX = f.currX;
         f.prevY = f.currY;
         f.prevAngle = f.currAngle;
@@ -288,7 +325,6 @@ export class FruitDropPhysicsWorld {
         f.currY = t.y;
         f.currAngle = f.body.rotation();
 
-        // Reveal mystery fruit automatically once it drops into the chute zone
         if (f.mysteryHidden && f.currY < 0.7) {
           f.mysteryHidden = false;
           callbacks?.onMysteryReveal(f);
@@ -311,7 +347,7 @@ export class FruitDropPhysicsWorld {
             callbacks.onMysteryReveal(fB);
           }
           const active = fA?.released ? fA : fB?.released ? fB : undefined;
-          if (active) {
+          if (active?.body) {
             const v = active.body.linvel();
             callbacks.onWallClack(Math.hypot(v.x, v.y));
           }
@@ -324,45 +360,35 @@ export class FruitDropPhysicsWorld {
     return this.accumulator / FIXED_STEP;
   }
 
-  /** Finds one ready-to-match pair of released fruits touching inside or near the pit. */
-  findTouchingPair(): [SimFruitBody, SimFruitBody] | null {
-    const candidates = [...this.fruits.values()].filter(
-      (f) => f.released && !f.removed && !f.matching && f.currY <= FRUIT_DROP_WORLD.pitMouthY + 1.25,
-    );
-
-    for (let i = 0; i < candidates.length; i += 1) {
-      const a = candidates[i]!;
-      for (let j = i + 1; j < candidates.length; j += 1) {
-        const b = candidates[j]!;
-        if (a.fruitId !== b.fruitId) continue;
-        const dist = Math.hypot(a.currX - b.currX, a.currY - b.currY);
-        if (dist <= (a.radius + b.radius) * 1.18) {
-          return [a, b];
-        }
-      }
-    }
-    return null;
-  }
-
-  /** Returns true if any released fruit settled above the overflow danger line. */
-  isOverflowing(): boolean {
+  /** Returns falling fruits that just entered the mouth of the 4-slot glass vessel. */
+  getTrayEntryCandidates(): SimFruitBody[] {
+    const out: SimFruitBody[] = [];
     for (const f of this.fruits.values()) {
-      if (!f.released || f.removed || f.matching) continue;
-      if (f.currY > FRUIT_DROP_WORLD.overflowLineY) {
-        const v = f.body.linvel();
-        if (Math.hypot(v.x, v.y) < 0.75) {
-          return true;
-        }
+      if (!f.released || f.inTray || f.removed || f.matching) continue;
+      if (f.currY <= FRUIT_DROP_WORLD.pitMouthY + 0.14) {
+        out.push(f);
       }
     }
-    return false;
+    return out.sort((a, b) => a.currY - b.currY);
   }
 
-  /** Finds a pair anywhere on the board (for Magnet booster). */
-  findAnyRemainingPair(): [SimFruitBody, SimFruitBody] | null {
+  /** Finds a matching pair, preferring to rescue a fruit already waiting inside the 4-slot vessel. */
+  findAnyRemainingPair(trayIds: readonly string[] = []): [SimFruitBody, SimFruitBody] | null {
+    const candidates = [...this.fruits.values()].filter((f) => !f.removed && !f.matching);
+
+    // Priority 1: match any fruit currently trapped inside the 4-slot tray!
+    for (const tid of trayIds) {
+      const trayFruit = this.fruits.get(tid);
+      if (!trayFruit || trayFruit.removed || trayFruit.matching) continue;
+      const partner = candidates.find(
+        (c) => c.id !== trayFruit.id && c.fruitId === trayFruit.fruitId,
+      );
+      if (partner) return [trayFruit, partner];
+    }
+
+    // Priority 2: any matching pair left on the board
     const byType = new Map<FruitId, SimFruitBody>();
-    for (const f of this.fruits.values()) {
-      if (f.removed || f.matching) continue;
+    for (const f of candidates) {
       const existing = byType.get(f.fruitId);
       if (existing) return [existing, f];
       byType.set(f.fruitId, f);
