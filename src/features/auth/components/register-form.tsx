@@ -83,7 +83,7 @@ export function RegisterForm() {
           acceptedTerms: true,
         });
         queryClient.setQueryData(AUTH_SESSION_QUERY_KEY, { user: res.user });
-        setPendingVerificationEmail(parsed.data.email, false);
+        setPendingVerificationEmail(parsed.data.email, false, !res.emailVerificationSent);
         router.push(ROUTES.verifyEmail);
         return;
       }

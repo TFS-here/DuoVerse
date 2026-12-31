@@ -24,6 +24,7 @@ interface MockAccountState {
   /** In-memory preview only — no passwords are ever stored here. */
   email: string;
   emailVerified: boolean;
+  emailDeliveryFailed: boolean;
   resetRequestedFor: string | null;
   nickname: string;
   uid: string;
@@ -34,7 +35,7 @@ interface MockAccountState {
   avatar: AvatarConfig;
   stats: MockGameStats[];
   history: MockMatchHistoryEntry[];
-  setPendingVerificationEmail: (email: string, verified?: boolean) => void;
+  setPendingVerificationEmail: (email: string, verified?: boolean, deliveryFailed?: boolean) => void;
   markEmailVerified: () => void;
   setResetRequestedFor: (email: string | null) => void;
   setNickname: (nickname: string) => void;
@@ -84,6 +85,7 @@ const DEFAULT_FILLED_HISTORY: MockMatchHistoryEntry[] = [
 export const useMockAccountStore = create<MockAccountState>((set) => ({
   email: "tasnim@example.com",
   emailVerified: false,
+  emailDeliveryFailed: false,
   resetRequestedFor: null,
   nickname: "Tasnim",
   uid: "DV-7K3M-9QPX",
@@ -95,8 +97,8 @@ export const useMockAccountStore = create<MockAccountState>((set) => ({
   stats: DEFAULT_FILLED_STATS,
   history: DEFAULT_FILLED_HISTORY,
 
-  setPendingVerificationEmail: (email, verified = false) =>
-    set({ email, emailVerified: verified }),
+  setPendingVerificationEmail: (email, verified = false, deliveryFailed = false) =>
+    set({ email, emailVerified: verified, emailDeliveryFailed: deliveryFailed }),
   markEmailVerified: () => set({ emailVerified: true }),
   setResetRequestedFor: (email) => set({ resetRequestedFor: email }),
   setNickname: (nickname) => set({ nickname }),

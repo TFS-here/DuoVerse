@@ -34,6 +34,7 @@ const RESEND_COOLDOWN_SECONDS = 60;
 export function VerifyEmailPanel({ token }: VerifyEmailPanelProps) {
   const queryClient = useQueryClient();
   const email = useMockAccountStore((s) => s.email);
+  const emailDeliveryFailed = useMockAccountStore((s) => s.emailDeliveryFailed);
   const setPendingVerificationEmail = useMockAccountStore((s) => s.setPendingVerificationEmail);
   const markEmailVerified = useMockAccountStore((s) => s.markEmailVerified);
   const pushToast = useToastStore((s) => s.push);
@@ -126,11 +127,14 @@ export function VerifyEmailPanel({ token }: VerifyEmailPanelProps) {
           <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
         </span>
         <h1 className="mt-4 text-[24px] font-bold leading-8 text-text-primary sm:text-[28px] sm:leading-9">
-          Email verified (mock preview)
+          {isMockMode ? "Email verified (mock preview)" : "Email verified"}
         </h1>
         <p className="mt-2 text-sm leading-5 text-text-secondary">
-          <span className="font-semibold text-text-primary">{email}</span> is confirmed in this
-          local preview session. Next, pick a nickname for your player profile.
+          <span className="font-semibold text-text-primary">{email}</span>{" "}
+          {isMockMode
+            ? "is confirmed in this local preview session."
+            : "is confirmed."}{" "}
+          Next, pick a nickname for your player profile.
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <Button asChild size="lg">
@@ -150,13 +154,34 @@ export function VerifyEmailPanel({ token }: VerifyEmailPanelProps) {
         <Mail className="h-6 w-6" aria-hidden="true" />
       </span>
       <h1 className="mt-4 text-[24px] font-bold leading-8 text-text-primary sm:text-[28px] sm:leading-9">
-        Check your inbox
+        {emailDeliveryFailed && !isMockMode ? "Account created" : "Check your inbox"}
       </h1>
       <p className="mt-2 text-sm leading-5 text-text-secondary">
-        We sent a verification link to{" "}
-        <span className="font-semibold text-text-primary">{email}</span>. You can play while you
-        wait, though messaging, voice, and friend requests unlock after verifying.
+        {emailDeliveryFailed && !isMockMode ? (
+          <>
+            Your account is ready for{" "}
+            <span className="font-semibold text-text-primary">{email}</span>, but the verification
+            email could not be sent right now. You can play right away and resend the link later to
+            unlock messaging, voice, and friend requests.
+          </>
+        ) : (
+          <>
+            We sent a verification link to{" "}
+            <span className="font-semibold text-text-primary">{email}</span>. You can play while you
+            wait, though messaging, voice, and friend requests unlock after verifying.
+          </>
+        )}
       </p>
+
+      {emailDeliveryFailed && !isMockMode && (
+        <div
+          role="alert"
+          className="mt-4 flex items-start gap-2 rounded-[var(--radius-md)] border border-warning/50 bg-bg-raised px-4 py-3 text-sm leading-5 text-warning"
+        >
+          <AlertTriangle className="mt-[2px] h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Email delivery is currently unavailable. Tap Resend email later once email is configured.</span>
+        </div>
+      )}
 
       {isMockMode && (
         <MockNotice
